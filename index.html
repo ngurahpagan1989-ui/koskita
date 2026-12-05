@@ -297,7 +297,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
               Kalender Penghuni
             </button>
-            <div style="margin-left: auto; display: flex; align-items: center; gap: 0.45rem;">
+            <div class="quick-actions-period">
               <label for="overviewMonthPicker" class="text-muted" style="font-size: 0.8rem; font-weight: 600;">Periode:</label>
               <input type="month" id="overviewMonthPicker" class="form-control" style="width: auto; padding: 0.4rem 0.65rem; font-size: 0.84rem;" />
             </div>
@@ -990,15 +990,15 @@
           <div class="form-grid-3">
             <div class="form-group">
               <label for="roomPrice">Harga Sewa / Bulan (Rp) *</label>
-              <input type="number" id="roomPrice" class="form-control tabular" min="0" step="1000" placeholder="1200000" required />
+              <input type="number" id="roomPrice" class="form-control tabular" min="0" step="1" placeholder="1200000" required />
             </div>
             <div class="form-group">
               <label for="roomElecRate">Tarif Listrik (Rp/kWh)</label>
-              <input type="number" id="roomElecRate" class="form-control tabular" min="0" step="50" value="1500" />
+              <input type="number" id="roomElecRate" class="form-control tabular" min="0" step="any" value="1500" />
             </div>
             <div class="form-group">
               <label for="roomWaterRate">Tarif Air (Rp/m³ atau Flat)</label>
-              <input type="number" id="roomWaterRate" class="form-control tabular" min="0" step="500" value="0" />
+              <input type="number" id="roomWaterRate" class="form-control tabular" min="0" step="any" value="0" />
             </div>
           </div>
 
@@ -1148,7 +1148,7 @@
             <div class="form-grid-2">
               <div class="form-group">
                 <label for="leaseDepositAmount">Nominal Deposit (Rp)</label>
-                <input type="number" id="leaseDepositAmount" class="form-control tabular" min="0" step="10000" value="0" />
+                <input type="number" id="leaseDepositAmount" class="form-control tabular" min="0" step="1" value="0" />
               </div>
               <div class="form-group">
                 <label for="leaseDepositStatus">Status Deposit</label>
@@ -1250,7 +1250,7 @@
           <div class="form-grid-2">
             <div class="form-group">
               <label for="invBaseRent">Harga Sewa Kamar (Rp) *</label>
-              <input type="number" id="invBaseRent" class="form-control tabular" min="0" step="1000" required />
+              <input type="number" id="invBaseRent" class="form-control tabular" min="0" step="1" required />
             </div>
             <div class="form-group">
               <label for="invStatus">Status Pembayaran *</label>
@@ -1280,7 +1280,7 @@
               </div>
               <div class="form-group" style="margin-bottom: 0;">
                 <label for="invElecRate">Tarif (Rp / kWh)</label>
-                <input type="number" id="invElecRate" class="form-control tabular" min="0" step="50" value="0" />
+                <input type="number" id="invElecRate" class="form-control tabular" min="0" step="any" value="0" />
               </div>
             </div>
             <div id="invElecUsageLabel" class="form-hint mt-2">Otomatis mengambil meteran akhir dari tagihan bulan sebelumnya jika tersedia.</div>
@@ -1302,7 +1302,7 @@
               </div>
               <div class="form-group">
                 <label for="invWaterRate">Tarif Air (Rp / m³ atau Flat)</label>
-                <input type="number" id="invWaterRate" class="form-control tabular" min="0" step="500" value="0" />
+                <input type="number" id="invWaterRate" class="form-control tabular" min="0" step="any" value="0" />
               </div>
             </div>
             <div id="invWaterMeterFields" class="form-grid-2">
@@ -1321,11 +1321,11 @@
           <div class="form-grid-3">
             <div class="form-group">
               <label for="invExtraCost">Biaya Tambahan (Rp)</label>
-              <input type="number" id="invExtraCost" class="form-control tabular" min="0" step="1000" value="0" />
+              <input type="number" id="invExtraCost" class="form-control tabular" min="0" step="1" value="0" />
             </div>
             <div class="form-group">
               <label for="invDiscount">Diskon / Potongan (Rp)</label>
-              <input type="number" id="invDiscount" class="form-control tabular" min="0" step="1000" value="0" />
+              <input type="number" id="invDiscount" class="form-control tabular" min="0" step="1" value="0" />
             </div>
             <div class="form-group">
               <label for="invExtraNotes">Keterangan Tambahan</label>

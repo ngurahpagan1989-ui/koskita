@@ -125,6 +125,10 @@ CREATE TABLE IF NOT EXISTS public.tenant_events (
 CREATE INDEX IF NOT EXISTS idx_tenant_events_tenant_date
   ON public.tenant_events (tenant_id, event_date);
 
+-- Migrasi aman jika tabel lama sudah terpasang tanpa kolom terbaru
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS planned_move_in date;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS access_token uuid NOT NULL DEFAULT gen_random_uuid();
+
 -- ----------------------------------------------------------------------------
 -- 7. ROW LEVEL SECURITY (RLS) & GRANTS
 -- ----------------------------------------------------------------------------
@@ -228,13 +232,13 @@ BEGIN
       'event_date', e.event_date,
       'event_type', e.event_type,
       'title', e.title,
-      'notes', e.notes,
       'is_done', e.is_done
     ) ORDER BY e.event_date ASC
   ), '[]'::jsonb)
   INTO v_events
   FROM public.tenant_events e
   WHERE e.tenant_id = v_tenant.id
+    AND e.event_type <> 'catatan'
     AND e.event_date >= (date_trunc('month', now()) - interval '1 month')::date;
 
   RETURN jsonb_build_object(

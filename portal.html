@@ -78,6 +78,7 @@
               Saya Sudah Transfer (Minta Verifikasi)
             </button>
           </div>
+          <p id="portalConfirmMsg" class="cell-sub hidden mt-2"></p>
         </article>
 
         <article class="section-card glass">
@@ -166,6 +167,10 @@
         showError('Parameter token tagihan tidak ditemukan di URL.');
         return;
       }
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+        showError('Format token tagihan tidak valid. Pastikan Anda membuka tautan lengkap dari pemilik kos.');
+        return;
+      }
 
       let supabase;
       try {
@@ -218,7 +223,9 @@
         $('portalBankInfo').textContent = property?.bank_info || '';
         if (safeQrisUrl) {
           $('portalQrisWrap').classList.remove('hidden');
-          $('portalQrisImg').src = safeQrisUrl;
+          const qrisImg = $('portalQrisImg');
+          qrisImg.onerror = () => $('portalQrisWrap').classList.add('hidden');
+          qrisImg.src = safeQrisUrl;
         }
       }
 
@@ -226,17 +233,24 @@
       $('portalConfirmWrap').classList.toggle('hidden', !canConfirm);
       $('btnPortalConfirmPaid').onclick = async () => {
         const btn = $('btnPortalConfirmPaid');
+        const msgEl = $('portalConfirmMsg');
         btn.disabled = true;
         btn.textContent = 'Mengirim konfirmasi...';
+        msgEl.classList.add('hidden');
         const { error: updErr } = await supabase.rpc('mark_portal_invoice_verifying', { p_token: token });
         if (updErr) {
           btn.disabled = false;
           btn.textContent = 'Saya Sudah Transfer (Minta Verifikasi)';
-          alert('Gagal mengirim konfirmasi: ' + updErr.message);
+          msgEl.textContent = 'Gagal mengirim konfirmasi: ' + updErr.message;
+          msgEl.style.color = 'var(--danger-text)';
+          msgEl.classList.remove('hidden');
           return;
         }
         $('portalStatusBadge').innerHTML = renderBadge('menunggu_verifikasi');
         $('portalConfirmWrap').classList.add('hidden');
+        msgEl.textContent = 'Konfirmasi terkirim. Pemilik kos akan segera memverifikasi pembayaran Anda.';
+        msgEl.style.color = 'var(--success-text)';
+        msgEl.classList.remove('hidden');
       };
 
       $('portalDueInfo').textContent = `Jatuh tempo rutin setiap tanggal ${lease?.due_day || '-'} · Mulai sewa ${formatDateID(lease?.start_date)}`;

@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>KosKita — Sistem Manajemen Kos All-in-One</title>
+
+  <!-- Google Font: Figtree -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="./css/style.css" />
+
+  <!-- Supabase JS Client SDK v2 (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay">
+    <div class="spinner"></div>
+    <p class="text-secondary fw-semibold" style="font-size: 0.9rem;">Memuat aplikasi manajemen kos...</p>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- ========================================================================
+       AUTH SCREEN (LOGIN / DAFTAR ADMIN SUPABASE AUTH)
+       ======================================================================== -->
+  <section id="authScreen" class="auth-screen hidden">
+    <div class="auth-card glass-strong">
+      <div class="auth-brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+            <path d="M9 21v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6"></path>
+          </svg>
+        </div>
+        <h1>KosKita Admin</h1>
+        <p>Sistem Manajemen Kos All-in-One · Fase 1</p>
+      </div>
+
+      <!-- Alert jika Supabase belum dikonfigurasi -->
+      <div id="configWarningBox" class="config-alert hidden">
+        <strong>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="8" x2="12" y2="12"></line>
+            <line x1="12" y1="16" x2="12.01" y2="16"></line>
+          </svg>
+          Supabase Belum Dikonfigurasi
+        </strong>
+        <span>Isi URL &amp; Anon Key di <code>js/config.js</code> atau klik tombol di bawah untuk konfigurasi cepat.</span>
+        <button type="button" id="btnOpenConfigFromBanner" class="btn btn-secondary btn-sm">
+          Atur Koneksi Supabase
+        </button>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="btnAuthTabLogin" class="auth-tab-btn active" role="tab" aria-selected="true">
+          Masuk Admin
+        </button>
+        <button type="button" id="btnAuthTabRegister" class="auth-tab-btn" role="tab" aria-selected="false">
+          Daftar Baru
+        </button>
+      </div>
+
+      <form id="authForm" autocomplete="on">
+        <div class="form-group">
+          <label for="authEmail">Email Admin</label>
+          <input type="email" id="authEmail" class="form-control" placeholder="admin@kosanda.com" required autocomplete="email" />
+        </div>
+
+        <div class="form-group">
+          <label for="authPassword">Kata Sandi</label>
+          <div class="input-with-icon">
+            <input type="password" id="authPassword" class="form-control" placeholder="Minimal 6 karakter" minlength="6" required autocomplete="current-password" />
+            <button type="button" id="btnToggleAuthPass" class="input-icon-btn" title="Tampilkan / Sembunyikan kata sandi">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="btnAuthSubmit" class="btn btn-primary btn-block mt-3">
+          Masuk ke Dashboard
+        </button>
+      </form>
+
+      <div class="auth-footer">
+        <span id="configStatusLabel">Status koneksi: memeriksa...</span>
+        <button type="button" id="btnOpenConfigModal" class="btn btn-ghost btn-sm" style="padding: 0.3rem 0.55rem;">
+          Koneksi DB
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       APP SHELL (ADMIN DASHBOARD)
+       ======================================================================== -->
+  <div id="appShell" class="app-shell hidden">
+
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+            <path d="M9 21v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="sidebar-brand-title">KosKita</div>
+          <div class="sidebar-brand-sub">Manajemen Kos MVP</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Navigasi utama">
+        <button type="button" class="nav-item active" data-tab="ringkasan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="9" rx="2"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="2"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="2"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="2"></rect>
+          </svg>
+          <span>Ringkasan</span>
+        </button>
+
+        <button type="button" class="nav-item" data-tab="kamar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 20v-8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8"></path>
+            <path d="M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"></path>
+            <path d="M3 16h18"></path>
+          </svg>
+          <span>Kamar</span>
+          <span id="navBadgeKamar" class="nav-badge">0</span>
+        </button>
+
+        <button type="button" class="nav-item" data-tab="penyewa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span>Penyewa &amp; Kontrak</span>
+        </button>
+
+        <button type="button" class="nav-item" data-tab="tagihan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+          <span>Tagihan</span>
+          <span id="navBadgeTagihan" class="nav-badge">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" id="btnOpenPropertyModalSidebar" class="btn btn-secondary btn-sm btn-block">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 21h18"></path>
+            <path d="M5 21V7l8-4v18"></path>
+            <path d="M19 21V11l-6-4"></path>
+          </svg>
+          Kelola Properti Kos
+        </button>
+
+        <div class="admin-pill">
+          <div id="adminAvatar" class="admin-avatar">A</div>
+          <div class="admin-meta">
+            <div class="admin-role">Pemilik Kos</div>
+            <div id="adminEmailDisplay" class="admin-email">admin@kos.id</div>
+          </div>
+          <button type="button" id="btnLogoutSidebar" class="btn btn-ghost btn-icon" title="Keluar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-area">
+
+      <!-- Top Header Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="mobile-brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M3 10.5L12 3l9 7.5"></path>
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+            </svg>
+          </div>
+          <div>
+            <h1 id="pageTitle" class="page-title">Ringkasan</h1>
+            <p id="pageSubtitle" class="page-subtitle">Pantau okupansi, tagihan, dan kas deposit kos Anda</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="property-switcher" title="Filter Properti Kos">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 21h18"></path>
+              <path d="M5 21V7l8-4v18"></path>
+              <path d="M19 21V11l-6-4"></path>
+            </svg>
+            <select id="globalPropertySelect" aria-label="Pilih properti kos">
+              <option value="all">Semua Properti</option>
+            </select>
+          </div>
+
+          <button type="button" id="btnOpenPropertyModalTop" class="btn btn-secondary btn-sm" title="Kelola Properti Kos">
+            Properti
+          </button>
+
+          <button type="button" id="btnRefreshAll" class="btn btn-secondary btn-icon" title="Muat Ulang Data">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+          </button>
+
+          <button type="button" id="btnLogoutMobile" class="btn btn-danger-soft btn-icon mobile-logout-btn" title="Keluar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Content Area -->
+      <main class="content-wrap">
+
+        <!-- ================================================================
+             TAB 1: RINGKASAN
+             ================================================================ -->
+        <section id="tab-ringkasan" class="tab-panel active">
+
+          <!-- Banner Onboarding (muncul otomatis jika belum ada properti / kamar) -->
+          <div id="onboardingBanner" class="onboarding-banner hidden">
+            <div>
+              <h3 id="onboardingTitle">Mulai Siapkan Properti Kos Anda</h3>
+              <p id="onboardingDesc">Tambahkan properti kos pertama beserta informasi rekening pembayaran untuk mulai mengelola kamar &amp; tagihan.</p>
+            </div>
+            <button type="button" id="btnOnboardingAction" class="btn btn-primary">
+              + Tambah Properti Kos
+            </button>
+          </div>
+
+          <!-- Quick Actions -->
+          <div class="quick-actions">
+            <button type="button" id="qaAddRoom" class="btn btn-primary btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              Tambah Kamar
+            </button>
+            <button type="button" id="qaAddTenant" class="btn btn-secondary btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
+              Daftar Penyewa
+            </button>
+            <button type="button" id="qaAddLease" class="btn btn-secondary btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+              Buat Kontrak &amp; Deposit
+            </button>
+            <button type="button" id="qaAddInvoice" class="btn btn-secondary btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+              Buat Tagihan Bulanan
+            </button>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 0.45rem;">
+              <label for="overviewMonthPicker" class="text-muted" style="font-size: 0.8rem; font-weight: 600;">Periode:</label>
+              <input type="month" id="overviewMonthPicker" class="form-control" style="width: auto; padding: 0.4rem 0.65rem; font-size: 0.84rem;" />
+            </div>
+          </div>
+
+          <!-- KPI Cards -->
+          <div class="kpi-grid">
+            <article class="kpi-card glass">
+              <div class="kpi-top">
+                <span class="kpi-label">Okupansi Kamar</span>
+                <div class="kpi-icon teal">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 20v-8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8"></path>
+                    <path d="M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"></path>
+                  </svg>
+                </div>
+              </div>
+              <div id="kpiOccupancyValue" class="kpi-value tabular">0 / 0</div>
+              <div id="kpiOccupancySub" class="kpi-sub">0% terisi · 0 kosong</div>
+            </article>
+
+            <article class="kpi-card glass">
+              <div class="kpi-top">
+                <span class="kpi-label">Pendapatan Sewa Lunas</span>
+                <div class="kpi-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="12" y1="1" x2="12" y2="23"></line>
+                    <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                  </svg>
+                </div>
+              </div>
+              <div id="kpiRevenueValue" class="kpi-value tabular">Rp 0</div>
+              <div id="kpiRevenueSub" class="kpi-sub">Periode berjalan (di luar deposit)</div>
+            </article>
+
+            <article class="kpi-card glass">
+              <div class="kpi-top">
+                <span class="kpi-label">Tagihan Belum Lunas</span>
+                <div class="kpi-icon amber">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </div>
+              </div>
+              <div id="kpiUnpaidValue" class="kpi-value tabular">Rp 0</div>
+              <div id="kpiUnpaidSub" class="kpi-sub">0 tagihan menunggu pembayaran</div>
+            </article>
+
+            <article class="kpi-card glass">
+              <div class="kpi-top">
+                <span class="kpi-label">Kas Deposit Dipegang</span>
+                <div class="kpi-icon indigo">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                  </svg>
+                </div>
+              </div>
+              <div id="kpiDepositValue" class="kpi-value tabular">Rp 0</div>
+              <div id="kpiDepositSub" class="kpi-sub">
+                <span class="tag-pill">Terpisah dari Omzet</span>
+              </div>
+            </article>
+          </div>
+
+          <!-- Two-Column Overview Content -->
+          <div class="dashboard-grid">
+            <div class="section-card glass">
+              <div class="section-header">
+                <div>
+                  <h2 class="section-title">Tagihan Perlu Ditindaklanjuti</h2>
+                  <p class="section-sub">Kirim pengingat WhatsApp 1-klik atau tandai lunas</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-goto-tab="tagihan">Lihat Semua</button>
+              </div>
+              <div id="overviewUnpaidList" class="compact-list"></div>
+            </div>
+
+            <div class="section-card glass">
+              <div class="section-header">
+                <div>
+                  <h2 class="section-title">Peta Status Kamar</h2>
+                  <p class="section-sub">Klik unit untuk melihat atau mengubah detail kamar</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-goto-tab="kamar">Kelola Kamar</button>
+              </div>
+              <div id="overviewMiniRooms" class="mini-rooms-grid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 2: KAMAR
+             ================================================================ -->
+        <section id="tab-kamar" class="tab-panel">
+          <div class="toolbar">
+            <div class="toolbar-filters">
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="search" id="roomSearchInput" class="form-control" placeholder="Cari nomor, tipe, fasilitas..." />
+              </div>
+
+              <div class="filter-pills" role="group" aria-label="Filter status kamar">
+                <button type="button" class="filter-pill active" data-room-status="all">Semua</button>
+                <button type="button" class="filter-pill" data-room-status="kosong">Kosong</button>
+                <button type="button" class="filter-pill" data-room-status="terisi">Terisi</button>
+                <button type="button" class="filter-pill" data-room-status="perbaikan">Perbaikan</button>
+              </div>
+            </div>
+
+            <div class="action-group">
+              <button type="button" id="btnManagePropertiesRooms" class="btn btn-secondary">
+                Kelola Properti
+              </button>
+              <button type="button" id="btnAddRoom" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Tambah Kamar
+              </button>
+            </div>
+          </div>
+
+          <div id="roomsGrid" class="rooms-grid"></div>
+        </section>
+
+        <!-- ================================================================
+             TAB 3: PENYEWA & KONTRAK
+             ================================================================ -->
+        <section id="tab-penyewa" class="tab-panel">
+          <div class="subtabs" role="tablist">
+            <button type="button" class="subtab-btn active" data-subtab="kontrak">
+              Kontrak Sewa &amp; Deposit
+            </button>
+            <button type="button" class="subtab-btn" data-subtab="daftar_penyewa">
+              Data Penyewa &amp; Waiting List
+            </button>
+          </div>
+
+          <!-- Sub-panel: Kontrak Sewa & Pemisahan Deposit -->
+          <div id="subtab-kontrak">
+            <div class="deposit-strip">
+              <div class="deposit-card glass">
+                <small>Deposit Dipegang (Kas Jaminan)</small>
+                <strong id="depositHeldTotal" class="tabular text-primary">Rp 0</strong>
+              </div>
+              <div class="deposit-card glass">
+                <small>Deposit Dikembalikan</small>
+                <strong id="depositReturnedTotal" class="tabular text-secondary">Rp 0</strong>
+              </div>
+              <div class="deposit-card glass">
+                <small>Deposit Dipotong Kerusakan</small>
+                <strong id="depositDeductedTotal" class="tabular text-danger">Rp 0</strong>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input type="search" id="leaseSearchInput" class="form-control" placeholder="Cari penyewa atau kamar..." />
+                </div>
+
+                <div class="filter-pills">
+                  <button type="button" class="filter-pill active" data-lease-filter="active">Aktif</button>
+                  <button type="button" class="filter-pill" data-lease-filter="all">Semua</button>
+                  <button type="button" class="filter-pill" data-lease-filter="ended">Selesai</button>
+                </div>
+              </div>
+
+              <button type="button" id="btnAddLease" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Buat Kontrak Baru
+              </button>
+            </div>
+
+            <div class="table-card glass">
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Kamar &amp; Penyewa</th>
+                      <th>Mulai &amp; Jatuh Tempo</th>
+                      <th>Sewa / Bln</th>
+                      <th>Deposit (Terpisah)</th>
+                      <th>Status</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="leasesTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-panel: Daftar Penyewa & Waiting List -->
+          <div id="subtab-daftar_penyewa" class="hidden">
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <div class="search-box">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input type="search" id="tenantSearchInput" class="form-control" placeholder="Cari nama, NIK, atau WA..." />
+                </div>
+
+                <div class="filter-pills">
+                  <button type="button" class="filter-pill active" data-tenant-filter="all">Semua</button>
+                  <button type="button" class="filter-pill" data-tenant-filter="aktif">Aktif</button>
+                  <button type="button" class="filter-pill" data-tenant-filter="waiting_list">Waiting List</button>
+                  <button type="button" class="filter-pill" data-tenant-filter="alumni">Alumni</button>
+                </div>
+              </div>
+
+              <button type="button" id="btnAddTenant" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Daftarkan Penyewa
+              </button>
+            </div>
+
+            <div class="table-card glass">
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Nama &amp; NIK</th>
+                      <th>WhatsApp &amp; Darurat</th>
+                      <th>Pekerjaan / Alamat Asal</th>
+                      <th>Status</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tenantsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 4: TAGIHAN
+             ================================================================ -->
+        <section id="tab-tagihan" class="tab-panel">
+          <div class="deposit-strip">
+            <div class="deposit-card glass">
+              <small>Total Tagihan Ditampilkan</small>
+              <strong id="invSummaryTotal" class="tabular">Rp 0</strong>
+            </div>
+            <div class="deposit-card glass">
+              <small>Sudah Lunas</small>
+              <strong id="invSummaryPaid" class="tabular text-success">Rp 0</strong>
+            </div>
+            <div class="deposit-card glass">
+              <small>Belum Lunas / Menunggu</small>
+              <strong id="invSummaryUnpaid" class="tabular text-danger">Rp 0</strong>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="toolbar-filters">
+              <input type="month" id="invoiceMonthFilter" class="form-control" style="width: auto;" aria-label="Filter periode tagihan" />
+              <button type="button" id="btnInvoiceAllMonths" class="btn btn-secondary btn-sm">Semua Periode</button>
+
+              <div class="search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="search" id="invoiceSearchInput" class="form-control" placeholder="Cari penyewa atau kamar..." />
+              </div>
+
+              <div class="filter-pills">
+                <button type="button" class="filter-pill active" data-invoice-filter="all">Semua</button>
+                <button type="button" class="filter-pill" data-invoice-filter="belum_bayar">Belum Bayar</button>
+                <button type="button" class="filter-pill" data-invoice-filter="menunggu_verifikasi">Verifikasi</button>
+                <button type="button" class="filter-pill" data-invoice-filter="lunas">Lunas</button>
+                <button type="button" class="filter-pill" data-invoice-filter="jatuh_tempo">Jatuh Tempo</button>
+              </div>
+            </div>
+
+            <button type="button" id="btnAddInvoice" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              Buat Tagihan
+            </button>
+          </div>
+
+          <div class="table-card glass">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Periode &amp; Kamar</th>
+                    <th>Penyewa</th>
+                    <th>Rincian &amp; Meteran</th>
+                    <th>Total Tagihan</th>
+                    <th>Status</th>
+                    <th>Aksi &amp; Kirim WA</th>
+                  </tr>
+                </thead>
+                <tbody id="invoicesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- Mobile Floating Bottom Navigation -->
+    <nav class="bottom-nav glass-strong" aria-label="Navigasi mobile">
+      <button type="button" class="bottom-nav-item active" data-tab="ringkasan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="9" rx="2"></rect>
+          <rect x="14" y="3" width="7" height="5" rx="2"></rect>
+          <rect x="14" y="12" width="7" height="9" rx="2"></rect>
+          <rect x="3" y="16" width="7" height="5" rx="2"></rect>
+        </svg>
+        <span>Ringkasan</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-tab="kamar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 20v-8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8"></path>
+          <path d="M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"></path>
+        </svg>
+        <span>Kamar</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-tab="penyewa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+        </svg>
+        <span>Penyewa</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-tab="tagihan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+        </svg>
+        <span>Tagihan</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ========================================================================
+       MODALS
+       ======================================================================== -->
+
+  <!-- Modal 1: Konfigurasi Koneksi Supabase -->
+  <div id="modalConfig" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalConfigTitle">
+    <div class="modal-dialog modal-sm glass-strong">
+      <div class="modal-header">
+        <h3 id="modalConfigTitle">Koneksi Supabase</h3>
+        <button type="button" class="modal-close" data-close-modal="modalConfig" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="configForm">
+        <div class="modal-body">
+          <p class="text-muted mb-3" style="font-size: 0.84rem;">
+            Ambil kredensial dari <strong>Supabase Dashboard &rarr; Project Settings &rarr; API</strong>. Anda juga bisa menuliskannya langsung di <code>js/config.js</code>.
+          </p>
+          <div class="form-group">
+            <label for="cfgSupabaseUrl">Project URL</label>
+            <input type="url" id="cfgSupabaseUrl" class="form-control" placeholder="https://abcdefg.supabase.co" required />
+          </div>
+          <div class="form-group">
+            <label for="cfgSupabaseKey">Anon / Public Key</label>
+            <textarea id="cfgSupabaseKey" class="form-control" rows="3" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." required></textarea>
+          </div>
+        </div>
+        <div class="modal-footer" style="justify-content: space-between;">
+          <button type="button" id="btnResetConfig" class="btn btn-ghost btn-sm">Reset Lokal</button>
+          <div class="action-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modalConfig">Batal</button>
+            <button type="submit" class="btn btn-primary btn-sm">Simpan &amp; Hubungkan</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 2: Kelola Properti Kos -->
+  <div id="modalProperty" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalPropertyTitle">
+    <div class="modal-dialog modal-lg glass-strong">
+      <div class="modal-header">
+        <h3 id="modalPropertyTitle">Kelola Properti Kos (Multi-Kos)</h3>
+        <button type="button" class="modal-close" data-close-modal="modalProperty" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="propertyListContainer" class="mb-4"></div>
+
+        <form id="propertyForm" class="calc-section">
+          <div class="calc-section-head">
+            <span id="propFormHeading" class="calc-section-title">Tambah Properti Baru</span>
+            <button type="button" id="btnPropResetForm" class="btn btn-ghost btn-sm hidden">Batal Edit</button>
+          </div>
+          <input type="hidden" id="propId" />
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="propName">Nama Kos / Properti *</label>
+              <input type="text" id="propName" class="form-control" placeholder="Contoh: Kos Harmoni Putra" required />
+            </div>
+            <div class="form-group">
+              <label for="propAddress">Alamat Properti</label>
+              <input type="text" id="propAddress" class="form-control" placeholder="Jl. Mawar No. 12, Denpasar" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="propBankInfo">Info Rekening Transfer (muncul di Tagihan WA)</label>
+            <textarea id="propBankInfo" class="form-control" rows="2" placeholder="BCA 1234567890 a.n. Budi Santoso&#10;BRI 0987654321 a.n. Budi Santoso"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="propQrisUrl">URL Gambar QRIS Statis (opsional)</label>
+            <input type="url" id="propQrisUrl" class="form-control" placeholder="https://..." />
+          </div>
+          <div style="display: flex; justify-content: flex-end;">
+            <button type="submit" id="btnPropSubmit" class="btn btn-primary btn-sm">Simpan Properti</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Tambah / Edit Kamar -->
+  <div id="modalRoom" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="roomModalTitle">
+    <div class="modal-dialog modal-lg glass-strong">
+      <div class="modal-header">
+        <h3 id="roomModalTitle">Tambah Unit Kamar</h3>
+        <button type="button" class="modal-close" data-close-modal="modalRoom" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="roomForm">
+        <div class="modal-body">
+          <input type="hidden" id="roomId" />
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="roomPropertyId">Properti Kos *</label>
+              <select id="roomPropertyId" class="form-control" required></select>
+            </div>
+            <div class="form-group">
+              <label for="roomNumber">Nomor Kamar *</label>
+              <input type="text" id="roomNumber" class="form-control" placeholder="Contoh: A-101" required />
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="roomFloor">Lantai</label>
+              <input type="text" id="roomFloor" class="form-control" placeholder="Lantai 1" />
+            </div>
+            <div class="form-group">
+              <label for="roomType">Tipe Kamar</label>
+              <input type="text" id="roomType" class="form-control" placeholder="Standard AC / VIP" />
+            </div>
+            <div class="form-group">
+              <label for="roomStatus">Status Kamar *</label>
+              <select id="roomStatus" class="form-control" required>
+                <option value="kosong">Kosong</option>
+                <option value="terisi">Terisi</option>
+                <option value="perbaikan">Perbaikan</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="roomPrice">Harga Sewa / Bulan (Rp) *</label>
+              <input type="number" id="roomPrice" class="form-control tabular" min="0" step="1000" placeholder="1200000" required />
+            </div>
+            <div class="form-group">
+              <label for="roomElecRate">Tarif Listrik (Rp/kWh)</label>
+              <input type="number" id="roomElecRate" class="form-control tabular" min="0" step="50" value="1500" />
+            </div>
+            <div class="form-group">
+              <label for="roomWaterRate">Tarif Air (Rp/m³ atau Flat)</label>
+              <input type="number" id="roomWaterRate" class="form-control tabular" min="0" step="500" value="0" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Fasilitas Kamar</label>
+            <div class="facility-chips">
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="AC" /> AC</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Kipas Angin" /> Kipas Angin</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Kamar Mandi Dalam" /> KM Dalam</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="WiFi" /> WiFi</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Kasur" /> Kasur</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Lemari" /> Lemari</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Meja Belajar" /> Meja Belajar</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Water Heater" /> Water Heater</label>
+              <label class="facility-chip-label"><input type="checkbox" name="roomFacility" value="Parkir Motor" /> Parkir Motor</label>
+            </div>
+            <input type="text" id="roomCustomFacilities" class="form-control mt-2" placeholder="Fasilitas tambahan lain (pisahkan dengan koma, opsional)" />
+          </div>
+
+          <div class="form-group">
+            <label for="roomPhotoUrl">URL Foto Kamar (opsional)</label>
+            <input type="url" id="roomPhotoUrl" class="form-control" placeholder="https://..." />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalRoom">Batal</button>
+          <button type="submit" id="btnRoomSubmit" class="btn btn-primary">Simpan Kamar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 4: Pendaftaran / Edit Penyewa -->
+  <div id="modalTenant" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tenantModalTitle">
+    <div class="modal-dialog modal-lg glass-strong">
+      <div class="modal-header">
+        <h3 id="tenantModalTitle">Daftarkan Penyewa Baru</h3>
+        <button type="button" class="modal-close" data-close-modal="modalTenant" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="tenantForm">
+        <div class="modal-body">
+          <input type="hidden" id="tenantId" />
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="tenantFullName">Nama Lengkap *</label>
+              <input type="text" id="tenantFullName" class="form-control" placeholder="Sesuai KTP" required />
+            </div>
+            <div class="form-group">
+              <label for="tenantNik">NIK (16 Digit)</label>
+              <input type="text" id="tenantNik" class="form-control tabular" maxlength="20" placeholder="5171xxxxxxxxxxxx" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="tenantPhoneWa">No. WhatsApp *</label>
+              <input type="tel" id="tenantPhoneWa" class="form-control tabular" placeholder="081234567890" required />
+              <span class="form-hint">Otomatis diformat ke kode negara 62 saat kirim WA.</span>
+            </div>
+            <div class="form-group">
+              <label for="tenantEmergency">Kontak Darurat (Nama &amp; No. HP)</label>
+              <input type="text" id="tenantEmergency" class="form-control" placeholder="Ibu Sari — 0813xxxx" />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="tenantOccupation">Pekerjaan / Kampus</label>
+              <input type="text" id="tenantOccupation" class="form-control" placeholder="Mahasiswa Unud / Karyawan Swasta" />
+            </div>
+            <div class="form-group">
+              <label for="tenantStatus">Status Penyewa *</label>
+              <select id="tenantStatus" class="form-control" required>
+                <option value="aktif">Aktif</option>
+                <option value="waiting_list">Waiting List (Daftar Tunggu)</option>
+                <option value="alumni">Alumni</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="tenantOriginAddress">Alamat Asal (Sesuai KTP)</label>
+            <textarea id="tenantOriginAddress" class="form-control" rows="2" placeholder="Alamat lengkap asal penghuni"></textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="tenantPlannedMoveIn">Rencana Tanggal Masuk (Waiting List)</label>
+              <input type="date" id="tenantPlannedMoveIn" class="form-control" />
+            </div>
+            <div class="form-group">
+              <label for="tenantKtpUrl">URL Foto KTP (opsional)</label>
+              <input type="url" id="tenantKtpUrl" class="form-control" placeholder="https://..." />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="tenantNotes">Catatan Tambahan</label>
+            <input type="text" id="tenantNotes" class="form-control" placeholder="Preferensi kamar lantai 1, membawa motor, dll." />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalTenant">Batal</button>
+          <button type="submit" id="btnTenantSubmit" class="btn btn-primary">Simpan Penyewa</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 5: Buat / Edit Kontrak Sewa & Deposit -->
+  <div id="modalLease" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="leaseModalTitle">
+    <div class="modal-dialog glass-strong">
+      <div class="modal-header">
+        <h3 id="leaseModalTitle">Buat Kontrak Sewa Baru</h3>
+        <button type="button" class="modal-close" data-close-modal="modalLease" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="leaseForm">
+        <div class="modal-body">
+          <input type="hidden" id="leaseId" />
+          <div class="form-group">
+            <label for="leaseRoomId">Pilih Unit Kamar *</label>
+            <select id="leaseRoomId" class="form-control" required></select>
+            <span id="leaseRoomHint" class="form-hint">Hanya kamar berstatus kosong yang dapat dibuatkan kontrak baru.</span>
+          </div>
+
+          <div class="form-group">
+            <label for="leaseTenantId">Pilih Penyewa *</label>
+            <select id="leaseTenantId" class="form-control" required></select>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="leaseStartDate">Tanggal Mulai Sewa *</label>
+              <input type="date" id="leaseStartDate" class="form-control" required />
+            </div>
+            <div class="form-group">
+              <label for="leaseDueDay">Tanggal Jatuh Tempo / Bulan *</label>
+              <input type="number" id="leaseDueDay" class="form-control tabular" min="1" max="31" value="5" required />
+              <span class="form-hint">Tanggal 1–31 setiap bulannya.</span>
+            </div>
+          </div>
+
+          <div class="calc-section">
+            <div class="calc-section-head">
+              <span class="calc-section-title">Pencatatan Uang Jaminan / Deposit (Terpisah dari Omzet)</span>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="leaseDepositAmount">Nominal Deposit (Rp)</label>
+                <input type="number" id="leaseDepositAmount" class="form-control tabular" min="0" step="10000" value="0" />
+              </div>
+              <div class="form-group">
+                <label for="leaseDepositStatus">Status Deposit</label>
+                <select id="leaseDepositStatus" class="form-control">
+                  <option value="dipegang">Dipegang (Kas Jaminan)</option>
+                  <option value="dikembalikan">Dikembalikan</option>
+                  <option value="dipotong_kerusakan">Dipotong Kerusakan</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="leaseDepositNotes">Catatan Deposit</label>
+              <input type="text" id="leaseDepositNotes" class="form-control" placeholder="Contoh: Jaminan kunci & kebersihan, lunas transfer BCA" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalLease">Batal</button>
+          <button type="submit" id="btnLeaseSubmit" class="btn btn-primary">Simpan Kontrak</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 6: Akhiri Kontrak (Check-Out) -->
+  <div id="modalEndLease" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="endLeaseTitle">
+    <div class="modal-dialog modal-sm glass-strong">
+      <div class="modal-header">
+        <h3 id="endLeaseTitle">Akhiri Kontrak (Check-Out)</h3>
+        <button type="button" class="modal-close" data-close-modal="modalEndLease" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="endLeaseForm">
+        <div class="modal-body">
+          <input type="hidden" id="endLeaseId" />
+          <p id="endLeaseSummary" class="mb-3" style="font-size: 0.9rem;"></p>
+
+          <div class="form-group">
+            <label for="endLeaseDate">Tanggal Check-Out *</label>
+            <input type="date" id="endLeaseDate" class="form-control" required />
+          </div>
+
+          <div class="form-group">
+            <label for="endLeaseDepositStatus">Penyelesaian Kas Deposit *</label>
+            <select id="endLeaseDepositStatus" class="form-control" required>
+              <option value="dikembalikan">Dikembalikan penuh ke penyewa</option>
+              <option value="dipotong_kerusakan">Dipotong biaya kerusakan</option>
+              <option value="dipegang">Masih dipegang sementara</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="endLeaseDepositNotes">Catatan Penyelesaian Deposit</label>
+            <input type="text" id="endLeaseDepositNotes" class="form-control" placeholder="Contoh: Dikembalikan via transfer / Potong cat tembok" />
+          </div>
+
+          <div class="form-group">
+            <label for="endLeaseRoomNextStatus">Status Kamar Setelah Check-Out *</label>
+            <select id="endLeaseRoomNextStatus" class="form-control" required>
+              <option value="kosong">Kosong (Siap disewa)</option>
+              <option value="perbaikan">Perbaikan / Bersih-bersih dulu</option>
+            </select>
+          </div>
+
+          <label class="facility-chip-label" style="width: 100%; border-radius: 10px; padding: 0.55rem 0.75rem;">
+            <input type="checkbox" id="endLeaseMarkAlumni" checked />
+            Ubah status penyewa menjadi Alumni (jika tidak ada kontrak aktif lain)
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalEndLease">Batal</button>
+          <button type="submit" id="btnEndLeaseSubmit" class="btn btn-danger">Akhiri Kontrak</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 7: Kalkulator Tagihan Bulanan -->
+  <div id="modalInvoice" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="invoiceModalTitle">
+    <div class="modal-dialog modal-lg glass-strong">
+      <div class="modal-header">
+        <h3 id="invoiceModalTitle">Buat Tagihan Bulanan</h3>
+        <button type="button" class="modal-close" data-close-modal="modalInvoice" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="invoiceForm">
+        <div class="modal-body">
+          <input type="hidden" id="invoiceId" />
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="invLeaseId">Kontrak Kamar &amp; Penyewa *</label>
+              <select id="invLeaseId" class="form-control" required></select>
+            </div>
+            <div class="form-group">
+              <label for="invPeriodMonth">Periode Tagihan *</label>
+              <input type="month" id="invPeriodMonth" class="form-control" required />
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="invBaseRent">Harga Sewa Kamar (Rp) *</label>
+              <input type="number" id="invBaseRent" class="form-control tabular" min="0" step="1000" required />
+            </div>
+            <div class="form-group">
+              <label for="invStatus">Status Pembayaran *</label>
+              <select id="invStatus" class="form-control" required>
+                <option value="belum_bayar">Belum Bayar</option>
+                <option value="menunggu_verifikasi">Menunggu Verifikasi</option>
+                <option value="lunas">Lunas</option>
+                <option value="jatuh_tempo">Jatuh Tempo</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Kalkulator Meteran Listrik -->
+          <div class="calc-section">
+            <div class="calc-section-head">
+              <span class="calc-section-title">Meteran Listrik (kWh)</span>
+              <span id="invElecSubtotalLabel" class="calc-subtotal-pill tabular">0 kWh = Rp 0</span>
+            </div>
+            <div class="form-grid-3">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="invMeterPrev">Meteran Awal</label>
+                <input type="number" id="invMeterPrev" class="form-control tabular" min="0" step="0.01" value="0" />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="invMeterCurr">Meteran Akhir</label>
+                <input type="number" id="invMeterCurr" class="form-control tabular" min="0" step="0.01" value="0" />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="invElecRate">Tarif (Rp / kWh)</label>
+                <input type="number" id="invElecRate" class="form-control tabular" min="0" step="50" value="0" />
+              </div>
+            </div>
+            <div id="invElecUsageLabel" class="form-hint mt-2">Otomatis mengambil meteran akhir dari tagihan bulan sebelumnya jika tersedia.</div>
+          </div>
+
+          <!-- Kalkulator Meteran Air -->
+          <div class="calc-section">
+            <div class="calc-section-head">
+              <span class="calc-section-title">Biaya Air</span>
+              <span id="invWaterSubtotalLabel" class="calc-subtotal-pill tabular">Rp 0</span>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="invWaterMode">Skema Hitung Air</label>
+                <select id="invWaterMode" class="form-control">
+                  <option value="meter">Berdasarkan Meteran (Selisih m³ × Tarif)</option>
+                  <option value="flat">Tarif Flat Bulanan</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="invWaterRate">Tarif Air (Rp / m³ atau Flat)</label>
+                <input type="number" id="invWaterRate" class="form-control tabular" min="0" step="500" value="0" />
+              </div>
+            </div>
+            <div id="invWaterMeterFields" class="form-grid-2">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="invWaterPrev">Meteran Air Awal</label>
+                <input type="number" id="invWaterPrev" class="form-control tabular" min="0" step="0.01" value="0" />
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="invWaterCurr">Meteran Air Akhir</label>
+                <input type="number" id="invWaterCurr" class="form-control tabular" min="0" step="0.01" value="0" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Biaya Tambahan & Diskon -->
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="invExtraCost">Biaya Tambahan (Rp)</label>
+              <input type="number" id="invExtraCost" class="form-control tabular" min="0" step="1000" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="invDiscount">Diskon / Potongan (Rp)</label>
+              <input type="number" id="invDiscount" class="form-control tabular" min="0" step="1000" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="invExtraNotes">Keterangan Tambahan</label>
+              <input type="text" id="invExtraNotes" class="form-control" placeholder="Parkir, sampah, denda..." />
+            </div>
+          </div>
+
+          <!-- Live Grand Total -->
+          <div class="calc-summary-box">
+            <div class="calc-summary-row">
+              <span>Harga Sewa Kamar</span>
+              <span id="invSummaryRent" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Total Utilitas (Listrik + Air)</span>
+              <span id="invSummaryUtility" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Biaya Tambahan</span>
+              <span id="invSummaryExtra" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Diskon</span>
+              <span id="invSummaryDiscount" class="tabular fw-semibold text-success">- Rp 0</span>
+            </div>
+            <div class="calc-summary-total">
+              <span>Total Tagihan</span>
+              <span id="invSummaryTotal" class="tabular">Rp 0</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalInvoice">Batal</button>
+          <button type="submit" id="btnInvoiceSubmit" class="btn btn-primary">Simpan Tagihan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 8: Preview & Kirim WhatsApp -->
+  <div id="modalWaPreview" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="waModalTitle">
+    <div class="modal-dialog glass-strong">
+      <div class="modal-header">
+        <h3 id="waModalTitle">Preview Pesan Tagihan WhatsApp</h3>
+        <button type="button" class="modal-close" data-close-modal="modalWaPreview" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="waPreviewRecipient" class="text-secondary mb-2" style="font-size: 0.86rem;"></p>
+        <div id="waPreviewMessage" class="wa-preview-box"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCopyWaMessage" class="btn btn-secondary">Salin Teks</button>
+        <a id="btnOpenWaLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-wa">
+          Buka &amp; Kirim via WhatsApp
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 9: Konfirmasi Kustom -->
+  <div id="modalConfirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-dialog modal-sm glass-strong">
+      <div class="modal-header">
+        <h3 id="confirmTitle">Konfirmasi</h3>
+        <button type="button" class="modal-close" id="btnConfirmCloseX" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmMessage" style="font-size: 0.92rem; color: var(--text-secondary);"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnConfirmCancel" class="btn btn-secondary btn-sm">Batal</button>
+        <button type="button" id="btnConfirmOk" class="btn btn-danger btn-sm">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Logic (ES6 Module) -->
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

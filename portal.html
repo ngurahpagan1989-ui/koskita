@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>Portal Tagihan &amp; Kalender Penghuni — KosKita</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="auth-screen" style="align-items: flex-start; padding-top: 2rem; padding-bottom: 3rem;">
+    <div style="width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 1rem;">
+      <div class="section-card glass-strong" id="portalLoadingCard" style="text-align: center; padding: 2.5rem 1.5rem;">
+        <div class="spinner" style="margin: 0 auto 0.85rem; width: 30px; height: 30px; border-color: rgba(15,118,110,0.2); border-top-color: var(--primary);"></div>
+        <p class="text-secondary fw-semibold">Memuat portal tagihan &amp; kalender penghuni...</p>
+      </div>
+
+      <div class="section-card glass-strong hidden" id="portalErrorCard" style="text-align: center; padding: 2.5rem 1.5rem;">
+        <h2 class="section-title mb-2">Tautan Tagihan Tidak Ditemukan</h2>
+        <p id="portalErrorMsg" class="text-secondary" style="font-size: 0.9rem;">
+          Pastikan Anda membuka tautan portal tagihan yang dikirim oleh pemilik kos.
+        </p>
+      </div>
+
+      <div id="portalContent" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
+        <article class="section-card glass-strong">
+          <div class="section-header" style="margin-bottom: 0.75rem;">
+            <div>
+              <div class="text-muted" style="font-size: 0.78rem; font-weight: 600;" id="portalPropName">KosKita</div>
+              <h1 class="page-title" id="portalHeaderTitle">Tagihan Penghuni</h1>
+              <p class="page-subtitle" id="portalHeaderSub">-</p>
+            </div>
+            <div id="portalStatusBadge"></div>
+          </div>
+
+          <div class="calc-summary-box" style="margin-bottom: 1rem;">
+            <div class="calc-summary-row">
+              <span>Sewa Kamar</span>
+              <span id="portalRent" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Utilitas (Listrik &amp; Air)</span>
+              <span id="portalUtility" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Biaya Tambahan</span>
+              <span id="portalExtra" class="tabular fw-semibold">Rp 0</span>
+            </div>
+            <div class="calc-summary-row">
+              <span>Diskon</span>
+              <span id="portalDiscount" class="tabular fw-semibold text-success">- Rp 0</span>
+            </div>
+            <div class="calc-summary-total">
+              <span>Total Tagihan</span>
+              <span id="portalTotal" class="tabular">Rp 0</span>
+            </div>
+          </div>
+
+          <div id="portalMeterNotes" class="cell-sub mb-3"></div>
+
+          <div id="portalBankBox" class="calc-section hidden">
+            <div class="calc-section-head">
+              <span class="calc-section-title">Informasi Pembayaran</span>
+            </div>
+            <div id="portalBankInfo" style="font-size: 0.88rem; white-space: pre-line; color: var(--text-main);"></div>
+            <div id="portalQrisWrap" class="mt-3 hidden">
+              <img id="portalQrisImg" alt="QRIS Pembayaran Kos" style="max-width: 220px; border-radius: 12px; border: 1px solid var(--glass-border-muted);" />
+            </div>
+          </div>
+
+          <div id="portalConfirmWrap" class="action-group hidden">
+            <button type="button" id="btnPortalConfirmPaid" class="btn btn-primary">
+              Saya Sudah Transfer (Minta Verifikasi)
+            </button>
+          </div>
+        </article>
+
+        <article class="section-card glass">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">Kalender Jatuh Tempo &amp; Riwayat Sewa</h2>
+              <p class="section-sub" id="portalDueInfo">Jadwal jatuh tempo dan agenda khusus Anda</p>
+            </div>
+          </div>
+          <div id="portalCalendarList" class="compact-list"></div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createSupabaseClient } from './js/config.js';
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function formatRupiah(amount) {
+      return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+      }).format(Number(amount) || 0);
+    }
+
+    function formatPeriodMonth(periodStr) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(periodStr || ''))) return periodStr || '-';
+      const [y, m] = periodStr.split('-').map(Number);
+      return new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 1));
+    }
+
+    function formatDateID(dateStr) {
+      if (!dateStr) return '-';
+      const dt = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+        ? (() => { const [y, m, d] = dateStr.split('-').map(Number); return new Date(y, m - 1, d); })()
+        : new Date(dateStr);
+      if (Number.isNaN(dt.getTime())) return dateStr;
+      return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
+    }
+
+    function renderBadge(status) {
+      const map = {
+        belum_bayar: ['badge-warning', 'Belum Bayar'],
+        menunggu_verifikasi: ['badge-info', 'Menunggu Verifikasi'],
+        lunas: ['badge-success', 'Lunas'],
+        jatuh_tempo: ['badge-danger', 'Jatuh Tempo'],
+      };
+      const [cls, label] = map[status] || ['badge-neutral', status];
+      return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+    }
+
+    function sanitizeUrl(url) {
+      const raw = String(url || '').trim();
+      if (!raw) return '';
+      try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function showError(msg) {
+      $('portalLoadingCard').classList.add('hidden');
+      $('portalContent').classList.add('hidden');
+      $('portalErrorCard').classList.remove('hidden');
+      $('portalErrorMsg').textContent = msg;
+    }
+
+    async function initPortal() {
+      const params = new URLSearchParams(window.location.search);
+      const token = (params.get('token') || '').trim();
+      if (!token) {
+        showError('Parameter token tagihan tidak ditemukan di URL.');
+        return;
+      }
+
+      let supabase;
+      try {
+        supabase = createSupabaseClient();
+      } catch (err) {
+        showError(err.message);
+        return;
+      }
+
+      if (!supabase) {
+        showError('Konfigurasi koneksi Supabase belum tersedia di js/config.js.');
+        return;
+      }
+
+      const { data, error } = await supabase.rpc('get_portal_invoice', { p_token: token });
+      if (error || !data) {
+        showError(error ? error.message : 'Data tagihan tidak ditemukan atau tautan sudah tidak valid.');
+        return;
+      }
+
+      const { invoice: inv, lease, room, property, tenant, history, events } = data;
+
+      $('portalLoadingCard').classList.add('hidden');
+      $('portalContent').classList.remove('hidden');
+
+      $('portalPropName').textContent = property?.name || 'KosKita';
+      $('portalHeaderTitle').textContent = `Tagihan ${formatPeriodMonth(inv.period_month)}`;
+      $('portalHeaderSub').textContent = `${tenant?.full_name || 'Penghuni'} · Kamar ${room?.room_number || '-'}${property?.address ? ` · ${property.address}` : ''}`;
+      $('portalStatusBadge').innerHTML = renderBadge(inv.status);
+
+      $('portalRent').textContent = formatRupiah(inv.base_rent);
+      $('portalUtility').textContent = formatRupiah(inv.utility_cost);
+      $('portalExtra').textContent = formatRupiah(inv.extra_cost);
+      $('portalDiscount').textContent = `- ${formatRupiah(inv.discount_amount)}`;
+      $('portalTotal').textContent = formatRupiah(inv.total_amount);
+
+      const notes = [];
+      const elecDiff = Math.max(0, Number(inv.meter_curr || 0) - Number(inv.meter_prev || 0));
+      if (elecDiff > 0) notes.push(`Listrik: ${inv.meter_prev} → ${inv.meter_curr} (${elecDiff} kWh)`);
+      const waterDiff = Math.max(0, Number(inv.water_meter_curr || 0) - Number(inv.water_meter_prev || 0));
+      if (inv.water_billing_mode === 'meter' && waterDiff > 0) {
+        notes.push(`Air: ${inv.water_meter_prev} → ${inv.water_meter_curr} (${waterDiff} m³)`);
+      }
+      if (inv.extra_notes) notes.push(`Catatan: ${inv.extra_notes}`);
+      $('portalMeterNotes').textContent = notes.join(' · ');
+
+      const safeQrisUrl = sanitizeUrl(property?.qris_image_url);
+      if (property?.bank_info || safeQrisUrl) {
+        $('portalBankBox').classList.remove('hidden');
+        $('portalBankInfo').textContent = property?.bank_info || '';
+        if (safeQrisUrl) {
+          $('portalQrisWrap').classList.remove('hidden');
+          $('portalQrisImg').src = safeQrisUrl;
+        }
+      }
+
+      const canConfirm = inv.status === 'belum_bayar' || inv.status === 'jatuh_tempo';
+      $('portalConfirmWrap').classList.toggle('hidden', !canConfirm);
+      $('btnPortalConfirmPaid').onclick = async () => {
+        const btn = $('btnPortalConfirmPaid');
+        btn.disabled = true;
+        btn.textContent = 'Mengirim konfirmasi...';
+        const { error: updErr } = await supabase.rpc('mark_portal_invoice_verifying', { p_token: token });
+        if (updErr) {
+          btn.disabled = false;
+          btn.textContent = 'Saya Sudah Transfer (Minta Verifikasi)';
+          alert('Gagal mengirim konfirmasi: ' + updErr.message);
+          return;
+        }
+        $('portalStatusBadge').innerHTML = renderBadge('menunggu_verifikasi');
+        $('portalConfirmWrap').classList.add('hidden');
+      };
+
+      $('portalDueInfo').textContent = `Jatuh tempo rutin setiap tanggal ${lease?.due_day || '-'} · Mulai sewa ${formatDateID(lease?.start_date)}`;
+
+      const items = [];
+      if (Array.isArray(events)) {
+        for (const ev of events) {
+          items.push(`
+            <div class="compact-item">
+              <div class="compact-item-info">
+                <div class="cell-main">${escapeHtml(ev.title)}</div>
+                <div class="cell-sub">${escapeHtml(formatDateID(ev.event_date))}${ev.notes ? ` · ${escapeHtml(ev.notes)}` : ''}</div>
+              </div>
+              <span class="badge ${ev.is_done ? 'badge-neutral' : 'badge-warning'}">${ev.is_done ? 'Selesai' : 'Agenda'}</span>
+            </div>
+          `);
+        }
+      }
+      if (Array.isArray(history)) {
+        for (const h of history) {
+          items.push(`
+            <div class="compact-item">
+              <div class="compact-item-info">
+                <div class="cell-main">Sewa ${escapeHtml(formatPeriodMonth(h.period_month))}</div>
+                <div class="cell-sub">Jatuh tempo tgl ${escapeHtml(lease?.due_day || '-')}${h.paid_at ? ` · Lunas ${escapeHtml(formatDateID(h.paid_at))}` : ''}</div>
+              </div>
+              <div style="text-align: right;">
+                <div class="fw-bold tabular">${formatRupiah(h.total_amount)}</div>
+                <div style="margin-top: 0.2rem;">${renderBadge(h.status)}</div>
+              </div>
+            </div>
+          `);
+        }
+      }
+
+      $('portalCalendarList').innerHTML =
+        items.length > 0
+          ? items.join('')
+          : '<div class="text-muted" style="font-size: 0.86rem;">Belum ada riwayat jadwal tercatat.</div>';
+    }
+
+    document.addEventListener('DOMContentLoaded', initPortal);
+  </script>
+</body>
+</html>

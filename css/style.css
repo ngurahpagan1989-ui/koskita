@@ -611,6 +611,12 @@ textarea.form-control {
   gap: 0.4rem;
 }
 
+.config-alert-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-text);
+}
+
 .auth-footer {
   margin-top: 1.25rem;
   padding-top: 1rem;
@@ -1701,6 +1707,8 @@ textarea.form-control {
   border: none;
   background: rgba(15, 23, 42, 0.05);
   color: var(--text-secondary);
+  font-size: 1.35rem;
+  line-height: 1;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1835,6 +1843,10 @@ textarea.form-control {
   min-width: 240px;
   flex: 1;
   max-width: 340px;
+}
+
+.calendar-view-switch {
+  flex-shrink: 0;
 }
 
 .calendar-month-nav {
@@ -2138,6 +2150,224 @@ textarea.form-control {
   line-height: 1.4;
 }
 
+.calendar-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.cal-year-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  padding: 0.45rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--glass-border-muted);
+  font-weight: 800;
+  font-size: 0.92rem;
+  color: var(--text-main);
+}
+
+/* Tenant Roster Directory on Calendar Tab */
+.calendar-roster-card {
+  padding: 1rem 1.2rem;
+}
+
+.cal-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.85rem;
+}
+
+.cal-roster-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.cal-roster-list {
+  display: flex;
+  gap: 0.55rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.cal-tenant-chip {
+  flex: 0 0 auto;
+  min-width: 170px;
+  max-width: 240px;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.78rem;
+  border-radius: 13px;
+  border: 1px solid var(--glass-border-muted);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--text-main);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.18s var(--ease);
+}
+
+.cal-tenant-chip:hover {
+  background: #ffffff;
+  border-color: rgba(15, 118, 110, 0.42);
+  transform: translateY(-1px);
+}
+
+.cal-tenant-chip.active {
+  background: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+}
+
+.cal-tenant-chip-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 800;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.cal-tenant-chip-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: #94a3b8;
+}
+
+.cal-tenant-chip-dot.dot-success { background: #10b981; }
+.cal-tenant-chip-dot.dot-warning { background: #f59e0b; }
+.cal-tenant-chip-dot.dot-danger  { background: #e11d48; }
+.cal-tenant-chip-dot.dot-info    { background: #2563eb; }
+
+.cal-tenant-chip-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.cal-tenant-chip-name {
+  font-size: 0.83rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-tenant-chip-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Yearly 12-Month Calendar Grid */
+.cal-yearly-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.cal-year-month-card {
+  border-radius: 15px;
+  padding: 0.9rem 1rem;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid var(--glass-border-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  transition: all 0.18s var(--ease);
+}
+
+.cal-year-month-card:hover {
+  background: #ffffff;
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -8px rgba(15, 23, 42, 0.1);
+}
+
+.cal-year-month-card.is-current {
+  box-shadow: inset 0 0 0 1.5px rgba(15, 118, 110, 0.35);
+}
+
+.cal-year-month-card.tone-success { border-top: 3px solid #10b981; }
+.cal-year-month-card.tone-warning { border-top: 3px solid #f59e0b; }
+.cal-year-month-card.tone-danger  { border-top: 3px solid #e11d48; }
+.cal-year-month-card.tone-info    { border-top: 3px solid #2563eb; }
+.cal-year-month-card.tone-primary { border-top: 3px solid var(--primary); }
+.cal-year-month-card.tone-neutral { border-top: 3px solid #94a3b8; opacity: 0.78; }
+
+.cal-year-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.cal-year-month-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.cal-year-month-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.cal-year-month-actions {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+/* Overview Upcoming Schedules Widget */
+.upcoming-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 0.75rem;
+}
+
+.upcoming-schedule-card {
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--glass-border-muted);
+  border-left: 4px solid var(--primary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.upcoming-schedule-card.tone-danger  { border-left-color: #e11d48; }
+.upcoming-schedule-card.tone-warning { border-left-color: #f59e0b; }
+.upcoming-schedule-card.tone-info    { border-left-color: #2563eb; }
+.upcoming-schedule-card.tone-success { border-left-color: #10b981; }
+
 /* ==========================================================================
    ANIMATIONS
    ========================================================================== */
@@ -2172,6 +2402,9 @@ textarea.form-control {
   .kpi-grid,
   .calendar-summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cal-yearly-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .dashboard-grid,
   .calendar-layout {
@@ -2243,6 +2476,14 @@ textarea.form-control {
   .cal-pill {
     font-size: 0.62rem;
     padding: 0.1rem 0.24rem;
+  }
+
+  .cal-yearly-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cal-tenant-chip {
+    min-width: 155px;
   }
 
   .deposit-strip {

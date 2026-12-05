@@ -388,6 +388,18 @@
               <div id="overviewMiniRooms" class="mini-rooms-grid"></div>
             </div>
           </div>
+
+          <!-- Jadwal & Jatuh Tempo Terdekat (dari Kalender Penghuni) -->
+          <div class="section-card glass mt-4">
+            <div class="section-header">
+              <div>
+                <h2 class="section-title">Jadwal &amp; Jatuh Tempo Terdekat</h2>
+                <p class="section-sub">Pantau penghuni yang jatuh tempo dalam 7 hari ke depan, terlambat, check-in, dan agenda aktif</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto-tab="kalender">Buka Kalender</button>
+            </div>
+            <div id="overviewUpcomingList" class="upcoming-schedule-grid"></div>
+          </div>
         </section>
 
         <!-- ================================================================
@@ -620,12 +632,24 @@
                 <line x1="12" y1="8" x2="12" y2="12"></line>
                 <line x1="12" y1="16" x2="12.01" y2="16"></line>
               </svg>
-              Tabel Agenda Kustom (tenant_events) Belum Terpasang di Database
+              Mode Agenda Lokal Aktif (Tabel tenant_events Belum Terpasang di Supabase)
             </strong>
-            <span>Jadwal otomatis (Check-in, Jatuh Tempo, Status Tagihan, Check-out, Waiting List) tetap aktif. Jalankan ulang file <code>schema.sql</code> terbaru di SQL Editor Supabase untuk menyimpan agenda/catatan kustom penghuni.</span>
+            <span>Jadwal otomatis tetap berjalan penuh, dan agenda kustom Anda sementara disimpan di browser ini (localStorage). Jalankan file <code>schema.sql</code> di SQL Editor Supabase agar agenda tersinkronisasi antar perangkat.</span>
+            <div class="action-group">
+              <button type="button" id="btnCopyCalendarMigrationSql" class="btn btn-secondary btn-sm">Salin SQL Tabel Agenda</button>
+            </div>
           </div>
 
-          <!-- Toolbar Pemilihan Penghuni & Navigasi Bulan -->
+          <div id="calendarLocalSyncNotice" class="config-alert config-alert-info hidden">
+            <strong>Agenda Lokal Siap Disinkronkan ke Supabase</strong>
+            <span id="calendarLocalSyncDesc">Ada agenda kustom tersimpan di browser ini yang belum masuk ke database Supabase.</span>
+            <div class="action-group">
+              <button type="button" id="btnSyncLocalEventsToDb" class="btn btn-primary btn-sm">Sinkronkan ke Supabase</button>
+              <button type="button" id="btnDismissLocalEvents" class="btn btn-ghost btn-sm">Hapus Salinan Lokal</button>
+            </div>
+          </div>
+
+          <!-- Toolbar Pemilihan Penghuni, Mode Tampilan & Navigasi -->
           <div class="toolbar">
             <div class="toolbar-filters">
               <div class="calendar-tenant-picker">
@@ -633,7 +657,12 @@
                 <select id="calendarTenantSelect" class="form-control" aria-label="Filter kalender berdasarkan penghuni"></select>
               </div>
 
-              <div class="calendar-month-nav">
+              <div class="filter-pills calendar-view-switch" role="group" aria-label="Mode tampilan kalender">
+                <button type="button" id="btnCalViewMonthly" class="filter-pill active" data-cal-view="monthly">Bulanan</button>
+                <button type="button" id="btnCalViewYearly" class="filter-pill" data-cal-view="yearly">Rekap 12 Bulan</button>
+              </div>
+
+              <div id="calMonthNav" class="calendar-month-nav">
                 <button type="button" id="btnCalPrevMonth" class="btn btn-secondary btn-icon" title="Bulan Sebelumnya" aria-label="Bulan Sebelumnya">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                     <polyline points="15 18 9 12 15 6"></polyline>
@@ -647,19 +676,66 @@
                 </button>
                 <button type="button" id="btnCalToday" class="btn btn-secondary btn-sm">Hari Ini</button>
               </div>
+
+              <div id="calYearNav" class="calendar-month-nav hidden">
+                <button type="button" id="btnCalPrevYear" class="btn btn-secondary btn-icon" title="Tahun Sebelumnya" aria-label="Tahun Sebelumnya">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <span id="calYearLabel" class="cal-year-badge tabular">2026</span>
+                <button type="button" id="btnCalNextYear" class="btn btn-secondary btn-icon" title="Tahun Berikutnya" aria-label="Tahun Berikutnya">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+                <button type="button" id="btnCalThisYear" class="btn btn-secondary btn-sm">Tahun Ini</button>
+              </div>
             </div>
 
-            <button type="button" id="btnAddCalendarEvent" class="btn btn-primary">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              Tambah Agenda Penghuni
-            </button>
+            <div class="action-group">
+              <button type="button" id="btnCalExportIcs" class="btn btn-secondary btn-sm" title="Unduh jadwal bulan ini (.ics) untuk Google/Apple Calendar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                Ekspor .ics
+              </button>
+              <button type="button" id="btnAddCalendarEvent" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Tambah Agenda Penghuni
+              </button>
+            </div>
+          </div>
+
+          <!-- Direktori Cepat Kalender per Penghuni -->
+          <div id="calendarRosterCard" class="section-card glass calendar-roster-card mb-3">
+            <div class="cal-roster-head">
+              <div>
+                <h2 class="section-title" style="font-size: 0.95rem;">Pilih Cepat Kalender Setiap Penghuni</h2>
+                <p class="section-sub">Klik penghuni untuk melihat kalender individu, status tagihan, dan agenda khususnya</p>
+              </div>
+              <div class="cal-roster-controls">
+                <div class="search-box" style="min-width: 180px; max-width: 240px;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input type="search" id="calTenantSearchInput" class="form-control" style="padding-top: 0.42rem; padding-bottom: 0.42rem; font-size: 0.84rem;" placeholder="Cari nama / kamar..." />
+                </div>
+                <div class="filter-pills">
+                  <button type="button" class="filter-pill active" data-cal-tenant-filter="all">Semua</button>
+                  <button type="button" class="filter-pill" data-cal-tenant-filter="aktif">Aktif</button>
+                  <button type="button" class="filter-pill" data-cal-tenant-filter="waiting_list">Waiting List</button>
+                  <button type="button" class="filter-pill" data-cal-tenant-filter="alumni">Alumni</button>
+                </div>
+              </div>
+            </div>
+            <div id="calTenantRoster" class="cal-roster-list"></div>
           </div>
 
           <!-- Kartu Profil Penghuni Terpilih (muncul saat memilih 1 penghuni) -->
           <div id="calendarTenantProfile" class="calendar-profile-card glass hidden"></div>
 
           <!-- Ringkasan Bulan Kalender -->
-          <div class="calendar-summary-strip">
+          <div id="calendarMonthlySummary" class="calendar-summary-strip">
             <div class="deposit-card glass">
               <small>Jatuh Tempo Bulan Ini</small>
               <strong id="calStatDueCount" class="tabular text-primary">0</strong>
@@ -678,8 +754,8 @@
             </div>
           </div>
 
-          <!-- Workspace Kalender 2 Kolom -->
-          <div class="calendar-layout">
+          <!-- Workspace Kalender Bulanan 2 Kolom -->
+          <div id="calendarMonthlyView" class="calendar-layout">
             <div class="section-card glass calendar-board-card">
               <div class="section-header">
                 <div>
@@ -722,7 +798,7 @@
                 <div id="calendarDayEventsList" class="compact-list"></div>
               </div>
 
-              <div class="section-card glass mt-3">
+              <div class="section-card glass">
                 <div class="section-header">
                   <div>
                     <h2 class="section-title">Semua Jadwal Bulan Ini</h2>
@@ -732,6 +808,17 @@
                 <div id="calendarMonthAgendaList" class="compact-list calendar-month-list"></div>
               </div>
             </div>
+          </div>
+
+          <!-- Workspace Rekap Kalender Tahunan (12 Bulan) -->
+          <div id="calendarYearlyView" class="section-card glass hidden">
+            <div class="section-header">
+              <div>
+                <h2 id="calendarYearHeading" class="section-title">Rekap Kalender 12 Bulan</h2>
+                <p id="calendarYearScopeLabel" class="section-sub">Klik bulan mana saja untuk membuka detail harian pada bulan tersebut</p>
+              </div>
+            </div>
+            <div id="calendarYearlyGrid" class="cal-yearly-grid"></div>
           </div>
         </section>
 
@@ -1266,7 +1353,7 @@
             </div>
             <div class="calc-summary-total">
               <span>Total Tagihan</span>
-              <span id="invSummaryTotal" class="tabular">Rp 0</span>
+              <span id="invModalSummaryTotal" class="tabular">Rp 0</span>
             </div>
           </div>
         </div>

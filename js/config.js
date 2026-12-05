@@ -18,18 +18,45 @@ const STORAGE_KEYS = {
   KEY: 'kosapp_supabase_anon_key',
 };
 
-export function getSupabaseConfig() {
-  const savedUrl = localStorage.getItem(STORAGE_KEYS.URL)?.trim();
-  const savedKey = localStorage.getItem(STORAGE_KEYS.KEY)?.trim();
+function readStorageItem(key) {
+  try {
+    return localStorage.getItem(key)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
 
-  const url = savedUrl || DEFAULT_SUPABASE_URL;
-  const anonKey = savedKey || DEFAULT_SUPABASE_ANON_KEY;
+function isValidSupabaseUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:') return Boolean(parsed.hostname);
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function getSupabaseConfig() {
+  const savedUrl = readStorageItem(STORAGE_KEYS.URL).replace(/\/+$/, '');
+  const savedKey = readStorageItem(STORAGE_KEYS.KEY);
+
+  const defaultUrl = String(DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const defaultKey = String(DEFAULT_SUPABASE_ANON_KEY || '').trim();
+
+  const url = savedUrl || defaultUrl;
+  const anonKey = savedKey || defaultKey;
 
   const isConfigured =
     Boolean(url && anonKey) &&
     !url.includes('YOUR-PROJECT-ID') &&
     !anonKey.includes('YOUR-SUPABASE-ANON-KEY') &&
-    /^https:\/\/.+\.supabase\.co$/i.test(url);
+    isValidSupabaseUrl(url);
 
   return {
     url,
@@ -43,20 +70,28 @@ export function saveSupabaseConfig(url, anonKey) {
   const cleanUrl = (url || '').trim().replace(/\/+$/, '');
   const cleanKey = (anonKey || '').trim();
 
-  if (!cleanUrl || !/^https:\/\/.+\.supabase\.co$/i.test(cleanUrl)) {
-    throw new Error('URL Supabase harus berformat https://<project-id>.supabase.co');
+  if (!cleanUrl || !isValidSupabaseUrl(cleanUrl)) {
+    throw new Error('URL Supabase harus berupa URL HTTPS yang valid (contoh: https://<project-id>.supabase.co).');
   }
   if (!cleanKey || cleanKey.length < 20) {
     throw new Error('Anon Key Supabase tidak valid.');
   }
 
-  localStorage.setItem(STORAGE_KEYS.URL, cleanUrl);
-  localStorage.setItem(STORAGE_KEYS.KEY, cleanKey);
+  try {
+    localStorage.setItem(STORAGE_KEYS.URL, cleanUrl);
+    localStorage.setItem(STORAGE_KEYS.KEY, cleanKey);
+  } catch {
+    throw new Error('Browser tidak mengizinkan penyimpanan konfigurasi ke localStorage.');
+  }
 }
 
 export function clearSavedSupabaseConfig() {
-  localStorage.removeItem(STORAGE_KEYS.URL);
-  localStorage.removeItem(STORAGE_KEYS.KEY);
+  try {
+    localStorage.removeItem(STORAGE_KEYS.URL);
+    localStorage.removeItem(STORAGE_KEYS.KEY);
+  } catch {
+    // Abaikan jika storage diblokir browser
+  }
 }
 
 export function createSupabaseClient() {

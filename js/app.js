@@ -42,6 +42,13 @@ const state = {
   tenants: [],
   leases: [],
   invoices: [],
+  tenantEvents: [],
+  tenantEventsTableReady: true,
+
+  // Calendar State
+  calendarMonth: getCurrentMonthValue(),
+  calendarSelectedDate: getTodayDateValue(),
+  calendarTenantId: 'all',
 };
 
 let confirmResolver = null;
@@ -92,8 +99,61 @@ function getTodayDateValue() {
   return `${y}-${m}-${d}`;
 }
 
+function isValidPeriodMonth(periodStr) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(periodStr || '').trim());
+}
+
+function parseLocalDate(dateStr) {
+  if (!dateStr) return null;
+  const raw = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [y, m, d] = raw.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const dt = new Date(raw);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function toLocalDateKey(dateInput) {
+  if (!dateInput) return '';
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
+  const dt = dateInput instanceof Date ? dateInput : parseLocalDate(dateInput);
+  if (!dt || Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getDaysInMonth(year, month1Based) {
+  return new Date(year, month1Based, 0).getDate();
+}
+
+function shiftMonthValue(monthStr, delta) {
+  const base = isValidPeriodMonth(monthStr) ? monthStr : getCurrentMonthValue();
+  const [y, m] = base.split('-').map(Number);
+  const dt = new Date(y, m - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function sanitizeUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 function formatPeriodMonth(periodStr) {
-  if (!periodStr || !/^\d{4}-\d{2}$/.test(periodStr)) return periodStr || '-';
+  if (!periodStr || !isValidPeriodMonth(periodStr)) return periodStr || '-';
   const [year, month] = periodStr.split('-').map(Number);
   const date = new Date(year, month - 1, 1);
   return new Intl.DateTimeFormat('id-ID', {
@@ -104,11 +164,23 @@ function formatPeriodMonth(periodStr) {
 
 function formatDateID(dateStr) {
   if (!dateStr) return '-';
-  const date = new Date(dateStr);
-  if (Number.isNaN(date.getTime())) return dateStr;
+  const date = parseLocalDate(dateStr);
+  if (!date) return dateStr;
   return new Intl.DateTimeFormat('id-ID', {
     day: 'numeric',
     month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+function formatLongDateID(dateStr) {
+  if (!dateStr) return '-';
+  const date = parseLocalDate(dateStr);
+  if (!date) return dateStr;
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
     year: 'numeric',
   }).format(date);
 }
@@ -121,7 +193,7 @@ function normalizeWhatsAppPhone(phone) {
   } else if (digits.startsWith('8')) {
     digits = '62' + digits;
   }
-  return digits;
+  return digits.length >= 8 ? digits : '';
 }
 
 function getFriendlyError(error) {
@@ -146,8 +218,20 @@ function getFriendlyError(error) {
     return 'Data tidak dapat dihapus karena masih terhubung dengan kontrak atau tagihan.';
   }
 
+  if (code === '23514') {
+    return 'Format atau nilai input tidak memenuhi aturan validasi database. Periksa kembali isian formulir.';
+  }
+
   if (code === '42P01' || code === 'PGRST205') {
     return 'Tabel database belum ditemukan. Jalankan file schema.sql di SQL Editor Supabase terlebih dahulu.';
+  }
+
+  if (
+    code === '42501' ||
+    msg.toLowerCase().includes('permission denied') ||
+    msg.toLowerCase().includes('row-level security')
+  ) {
+    return 'Izin akses database ditolak (42501). Jalankan ulang file schema.sql terbaru (termasuk bagian GRANT & RLS) di SQL Editor Supabase, lalu muat ulang aplikasi.';
   }
 
   if (msg.toLowerCase().includes('invalid login credentials')) {
@@ -343,10 +427,24 @@ function openConfigModal() {
   openModal('modalConfig');
 }
 
+function resetAppDataState() {
+  state.properties = [];
+  state.rooms = [];
+  state.tenants = [];
+  state.leases = [];
+  state.invoices = [];
+  state.tenantEvents = [];
+  state.tenantEventsTableReady = true;
+  state.selectedPropertyId = 'all';
+  state.calendarTenantId = 'all';
+}
+
 async function handleConfigSubmit(e) {
   e.preventDefault();
   try {
     saveSupabaseConfig($('cfgSupabaseUrl').value, $('cfgSupabaseKey').value);
+    state.user = null;
+    resetAppDataState();
     supabase = reinitSupabaseClient();
     updateConfigStatusUI();
     closeModal('modalConfig');
@@ -359,6 +457,8 @@ async function handleConfigSubmit(e) {
 
 async function handleResetConfig() {
   clearSavedSupabaseConfig();
+  state.user = null;
+  resetAppDataState();
   supabase = reinitSupabaseClient();
   updateConfigStatusUI();
   closeModal('modalConfig');
@@ -454,8 +554,12 @@ async function initAuthListener() {
     if (error) throw error;
     await handleSessionChange(data.session);
 
-    const { data: subData } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      await handleSessionChange(session);
+    const { data: subData } = supabase.auth.onAuthStateChange((_event, session) => {
+      setTimeout(() => {
+        handleSessionChange(session).catch((err) => {
+          showToast(getFriendlyError(err), 'error');
+        });
+      }, 0);
     });
     authSubscription = subData.subscription;
   } catch (err) {
@@ -481,11 +585,7 @@ async function handleSessionChange(session) {
       await loadAllData();
     }
   } else {
-    state.properties = [];
-    state.rooms = [];
-    state.tenants = [];
-    state.leases = [];
-    state.invoices = [];
+    resetAppDataState();
     $('appShell').classList.add('hidden');
     $('authScreen').classList.remove('hidden');
   }
@@ -500,17 +600,30 @@ async function loadAllData(showSuccessToast = false) {
   if (!supabase || !state.user) return;
 
   try {
-    const [propRes, roomRes, tenantRes, leaseRes, invoiceRes] = await Promise.all([
+    const [propRes, roomRes, tenantRes, leaseRes, invoiceRes, eventsRes] = await Promise.all([
       supabase.from('properties').select('*').order('created_at', { ascending: true }),
       supabase.from('rooms').select('*').order('room_number', { ascending: true }),
       supabase.from('tenants').select('*').order('created_at', { ascending: false }),
       supabase.from('leases').select('*').order('created_at', { ascending: false }),
       supabase.from('invoices').select('*').order('period_month', { ascending: false }).order('created_at', { ascending: false }),
+      supabase.from('tenant_events').select('*').order('event_date', { ascending: true }).order('created_at', { ascending: true }),
     ]);
 
     const firstError =
       propRes.error || roomRes.error || tenantRes.error || leaseRes.error || invoiceRes.error;
     if (firstError) throw firstError;
+
+    if (eventsRes.error) {
+      if (eventsRes.error.code === '42P01' || eventsRes.error.code === 'PGRST205') {
+        state.tenantEvents = [];
+        state.tenantEventsTableReady = false;
+      } else {
+        throw eventsRes.error;
+      }
+    } else {
+      state.tenantEvents = eventsRes.data || [];
+      state.tenantEventsTableReady = true;
+    }
 
     state.properties = propRes.data || [];
     state.rooms = roomRes.data || [];
@@ -518,12 +631,18 @@ async function loadAllData(showSuccessToast = false) {
     state.leases = leaseRes.data || [];
     state.invoices = invoiceRes.data || [];
 
-    // Pastikan property filter tetap valid
+    // Pastikan property & tenant filter tetap valid
     if (
       state.selectedPropertyId !== 'all' &&
       !state.properties.some((p) => p.id === state.selectedPropertyId)
     ) {
       state.selectedPropertyId = 'all';
+    }
+    if (
+      state.calendarTenantId !== 'all' &&
+      !state.tenants.some((t) => t.id === state.calendarTenantId)
+    ) {
+      state.calendarTenantId = 'all';
     }
 
     renderAll();
@@ -555,6 +674,10 @@ const TAB_META = {
   tagihan: {
     title: 'Tagihan & WhatsApp',
     subtitle: 'Kalkulator meteran otomatis dan kirim rincian tagihan 1-klik ke WhatsApp',
+  },
+  kalender: {
+    title: 'Kalender Penghuni',
+    subtitle: 'Pantau jatuh tempo sewa, check-in/out, pembayaran, dan agenda setiap penghuni',
   },
 };
 
@@ -596,6 +719,7 @@ function renderAll() {
   renderLeases();
   renderTenants();
   renderInvoices();
+  renderCalendar();
 }
 
 function renderPropertySelector() {
@@ -607,6 +731,7 @@ function renderPropertySelector() {
       .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
       .join('');
   select.value = current;
+  if (!select.value) select.value = 'all';
 }
 
 function renderSidebarBadges() {
@@ -614,8 +739,20 @@ function renderSidebarBadges() {
   const invoices = getFilteredInvoicesByGlobalProperty();
   const unpaidCount = invoices.filter((i) => i.status !== 'lunas').length;
 
+  const currentMonth = getCurrentMonthValue();
+  const [yr, mo] = currentMonth.split('-').map(Number);
+  const currentCalEvents = buildCalendarMonthEvents(yr, mo);
+  const calActionCount = currentCalEvents.filter(
+    (ev) =>
+      ev.kind === 'due_unpaid' ||
+      ev.kind === 'due_overdue' ||
+      ev.kind === 'due_pending' ||
+      (ev.kind === 'agenda' && !ev.isDone)
+  ).length;
+
   $('navBadgeKamar').textContent = String(rooms.length);
   $('navBadgeTagihan').textContent = String(unpaidCount);
+  $('navBadgeKalender').textContent = String(calActionCount);
 }
 
 // =============================================================================
@@ -824,7 +961,7 @@ async function handlePropertySubmit(e) {
     name: $('propName').value.trim(),
     address: $('propAddress').value.trim(),
     bank_info: $('propBankInfo').value.trim(),
-    qris_image_url: $('propQrisUrl').value.trim() || null,
+    qris_image_url: sanitizeUrl($('propQrisUrl').value) || null,
   };
 
   if (!payload.name) {
@@ -864,7 +1001,7 @@ async function handleDeleteProperty(propId) {
     title: 'Hapus Properti Kos',
     message:
       roomCount > 0
-        ? `Properti "${prop.name}" memiliki ${roomCount} kamar. Menghapus properti akan ikut menghapus seluruh kamar yang tidak terikat kontrak. Lanjutkan?`
+        ? `Properti "${prop.name}" memiliki ${roomCount} kamar. Menghapus properti akan ikut menghapus seluruh kamarnya (jika belum pernah terikat kontrak/tagihan). Lanjutkan?`
         : `Hapus properti "${prop.name}" secara permanen?`,
     okText: 'Hapus Properti',
   });
@@ -940,13 +1077,14 @@ function renderRooms() {
       const activeLease = getActiveLeaseForRoom(room.id);
       const tenant = activeLease ? getTenantById(activeLease.tenant_id) : null;
       const facilities = Array.isArray(room.facilities) ? room.facilities : [];
+      const safePhotoUrl = sanitizeUrl(room.photo_url);
 
       return `
         <article class="room-card glass">
           <div class="room-media">
             ${
-              room.photo_url
-                ? `<img src="${escapeHtml(room.photo_url)}" alt="Foto Kamar ${escapeHtml(room.room_number)}" loading="lazy" />`
+              safePhotoUrl
+                ? `<img src="${escapeHtml(safePhotoUrl)}" alt="Foto Kamar ${escapeHtml(room.room_number)}" loading="lazy" />`
                 : `<div class="room-media-placeholder"><span>${escapeHtml(room.room_number)}</span></div>`
             }
             <span class="room-property-tag">${escapeHtml(prop?.name || 'Properti')}</span>
@@ -1103,8 +1241,13 @@ async function handleRoomSubmit(e) {
     electricity_rate: Math.max(0, Number($('roomElecRate').value) || 0),
     water_rate: Math.max(0, Number($('roomWaterRate').value) || 0),
     facilities,
-    photo_url: $('roomPhotoUrl').value.trim() || null,
+    photo_url: sanitizeUrl($('roomPhotoUrl').value) || null,
   };
+
+  if (!payload.property_id || !payload.room_number) {
+    showToast('Properti dan nomor kamar wajib diisi.', 'warning');
+    return;
+  }
 
   const submitBtn = $('btnRoomSubmit');
   setButtonLoading(submitBtn, true);
@@ -1253,6 +1396,7 @@ function renderTenants() {
                   ? `<a class="btn btn-wa btn-sm" href="https://wa.me/${escapeHtml(normalizedWa)}" target="_blank" rel="noopener noreferrer">Chat WA</a>`
                   : ''
               }
+              <button type="button" class="btn btn-secondary btn-sm" data-calendar-tenant="${escapeHtml(t.id)}" title="Lihat Kalender Penghuni">Kalender</button>
               <button type="button" class="btn btn-secondary btn-sm" data-lease-for-tenant="${escapeHtml(t.id)}">+ Kontrak</button>
               <button type="button" class="btn btn-secondary btn-sm" data-edit-tenant="${escapeHtml(t.id)}">Edit</button>
               <button type="button" class="btn btn-danger-soft btn-sm" data-delete-tenant="${escapeHtml(t.id)}">Hapus</button>
@@ -1305,8 +1449,17 @@ async function handleTenantSubmit(e) {
     status: $('tenantStatus').value,
     planned_move_in: $('tenantPlannedMoveIn').value || null,
     notes: $('tenantNotes').value.trim(),
-    ktp_image_url: $('tenantKtpUrl').value.trim() || null,
+    ktp_image_url: sanitizeUrl($('tenantKtpUrl').value) || null,
   };
+
+  if (!payload.full_name) {
+    showToast('Nama lengkap penyewa wajib diisi.', 'warning');
+    return;
+  }
+  if (!normalizeWhatsAppPhone(payload.phone_wa)) {
+    showToast('Nomor WhatsApp penyewa wajib diisi dengan minimal 8 digit angka.', 'warning');
+    return;
+  }
 
   const submitBtn = $('btnTenantSubmit');
   setButtonLoading(submitBtn, true);
@@ -1446,6 +1599,7 @@ function renderLeases() {
                   ? `<button type="button" class="btn btn-primary btn-sm" data-invoice-for-lease="${escapeHtml(l.id)}">+ Tagihan</button>`
                   : ''
               }
+              <button type="button" class="btn btn-secondary btn-sm" data-calendar-tenant="${escapeHtml(l.tenant_id)}" title="Lihat Kalender Penghuni">Kalender</button>
               <button type="button" class="btn btn-secondary btn-sm" data-edit-lease="${escapeHtml(l.id)}">Edit / Deposit</button>
               ${
                 l.is_active
@@ -1548,6 +1702,15 @@ async function handleLeaseSubmit(e) {
   const depositNotes = $('leaseDepositNotes').value.trim();
   const startDate = $('leaseStartDate').value;
 
+  if (!startDate) {
+    showToast('Tanggal mulai sewa wajib diisi.', 'warning');
+    return;
+  }
+  if (!id && (!$('leaseRoomId').value || !$('leaseTenantId').value)) {
+    showToast('Pilih unit kamar dan penyewa terlebih dahulu.', 'warning');
+    return;
+  }
+
   setButtonLoading(submitBtn, true);
 
   try {
@@ -1631,11 +1794,20 @@ async function handleEndLeaseSubmit(e) {
   const lease = getLeaseById(leaseId);
   if (!lease) return;
 
+  const endDate = $('endLeaseDate').value;
+  if (!endDate) {
+    showToast('Tanggal check-out wajib diisi.', 'warning');
+    return;
+  }
+  if (lease.start_date && endDate < lease.start_date) {
+    showToast('Tanggal check-out tidak boleh lebih awal dari tanggal mulai sewa.', 'warning');
+    return;
+  }
+
   const submitBtn = $('btnEndLeaseSubmit');
   setButtonLoading(submitBtn, true, 'Memproses check-out...');
 
   try {
-    const endDate = $('endLeaseDate').value;
     const depositStatus = $('endLeaseDepositStatus').value;
     const depositNotes = $('endLeaseDepositNotes').value.trim();
     const roomNextStatus = $('endLeaseRoomNextStatus').value;
@@ -1927,7 +2099,7 @@ function recalculateInvoiceTotals() {
   };
 }
 
-function openInvoiceModal({ invoiceId = null, presetLeaseId = null } = {}) {
+function openInvoiceModal({ invoiceId = null, presetLeaseId = null, presetPeriodMonth = null } = {}) {
   const form = $('invoiceForm');
   form.reset();
 
@@ -1989,7 +2161,10 @@ function openInvoiceModal({ invoiceId = null, presetLeaseId = null } = {}) {
       leaseSelect.value = presetLeaseId;
     }
 
-    $('invPeriodMonth').value = state.invoiceMonth || getCurrentMonthValue();
+    $('invPeriodMonth').value =
+      presetPeriodMonth && isValidPeriodMonth(presetPeriodMonth)
+        ? presetPeriodMonth
+        : state.invoiceMonth || getCurrentMonthValue();
     $('invExtraCost').value = 0;
     $('invExtraNotes').value = '';
     $('invDiscount').value = 0;
@@ -2017,9 +2192,21 @@ async function handleInvoiceSubmit(e) {
 
   const existingInv = id ? state.invoices.find((i) => i.id === id) : null;
   const status = $('invStatus').value;
+  const leaseId = $('invLeaseId').value;
+  const periodMonth = $('invPeriodMonth').value.trim();
+
+  if (!leaseId) {
+    showToast('Pilih kontrak kamar & penyewa terlebih dahulu.', 'warning');
+    return;
+  }
+  if (!isValidPeriodMonth(periodMonth)) {
+    showToast('Periode tagihan harus berformat YYYY-MM (contoh: 2026-12).', 'warning');
+    return;
+  }
+
   const payload = {
-    lease_id: $('invLeaseId').value,
-    period_month: $('invPeriodMonth').value,
+    lease_id: leaseId,
+    period_month: periodMonth,
     base_rent: calc.baseRent,
     meter_prev: calc.meterPrev,
     meter_curr: calc.meterCurr,
@@ -2206,8 +2393,9 @@ function buildWhatsAppInvoicePayload(invoiceId) {
     lines.push('', '*Pembayaran via Transfer:*', prop.bank_info.trim());
   }
 
-  if (prop?.qris_image_url) {
-    lines.push('', `*QRIS Pembayaran:* ${prop.qris_image_url}`);
+  const safeQrisUrl = sanitizeUrl(prop?.qris_image_url);
+  if (safeQrisUrl) {
+    lines.push('', `*QRIS Pembayaran:* ${safeQrisUrl}`);
   }
 
   if (inv.access_token) {
@@ -2246,6 +2434,783 @@ function openInvoiceWhatsAppPreview(invoiceId) {
     openModal('modalWaPreview');
   } catch (err) {
     showToast(err.message, 'warning');
+  }
+}
+
+// =============================================================================
+// TAB 5: KALENDER PENGHUNI KOST
+// =============================================================================
+const CALENDAR_EVENT_TYPE_LABELS = {
+  janji_bayar: 'Janji Bayar',
+  perpanjangan: 'Perpanjangan Kontrak',
+  izin: 'Izin / Pulang / Tamu',
+  servis: 'Servis / Perbaikan',
+  pengingat: 'Pengingat Khusus',
+  catatan: 'Catatan',
+};
+
+function getCalendarScopedTenants() {
+  let tenants = [...state.tenants];
+
+  if (state.selectedPropertyId !== 'all') {
+    const propRoomIds = new Set(getFilteredRoomsByGlobalProperty().map((r) => r.id));
+    const propTenantIds = new Set(
+      state.leases.filter((l) => propRoomIds.has(l.room_id)).map((l) => l.tenant_id)
+    );
+    tenants = tenants.filter((t) => propTenantIds.has(t.id) || t.id === state.calendarTenantId);
+  }
+
+  return tenants.sort((a, b) =>
+    String(a.full_name || '').localeCompare(String(b.full_name || ''), 'id')
+  );
+}
+
+function getCalendarScopedLeases(scopedTenantIds) {
+  let leases = state.leases.filter((l) => scopedTenantIds.has(l.tenant_id));
+  if (state.selectedPropertyId !== 'all') {
+    const propRoomIds = new Set(getFilteredRoomsByGlobalProperty().map((r) => r.id));
+    leases = leases.filter((l) => propRoomIds.has(l.room_id));
+  }
+  return leases;
+}
+
+function buildCalendarMonthEvents(year, month1Based) {
+  const periodMonth = `${year}-${String(month1Based).padStart(2, '0')}`;
+  const daysInMonth = getDaysInMonth(year, month1Based);
+  const todayKey = getTodayDateValue();
+  const isSingleTenant = state.calendarTenantId !== 'all';
+
+  let scopedTenants = getCalendarScopedTenants();
+  if (isSingleTenant) {
+    scopedTenants = scopedTenants.filter((t) => t.id === state.calendarTenantId);
+  }
+
+  const scopedTenantIds = new Set(scopedTenants.map((t) => t.id));
+  const scopedLeases = getCalendarScopedLeases(scopedTenantIds);
+  const scopedLeaseIds = new Set(scopedLeases.map((l) => l.id));
+
+  const events = [];
+
+  // 1. Jatuh Tempo Sewa Bulanan, Check-In & Check-Out dari Kontrak (leases)
+  for (const lease of scopedLeases) {
+    const tenant = getTenantById(lease.tenant_id);
+    const room = getRoomById(lease.room_id);
+    const prop = room ? getPropertyById(room.property_id) : null;
+    const tenantName = tenant?.full_name || 'Penghuni';
+    const roomLabel = room ? `Kamar ${room.room_number}` : 'Kamar -';
+
+    // Check-In / Mulai Sewa
+    if (lease.start_date && lease.start_date.slice(0, 7) === periodMonth) {
+      events.push({
+        id: `checkin-${lease.id}`,
+        dateKey: lease.start_date,
+        kind: 'checkin',
+        pillClass: 'cal-checkin',
+        tone: 'info',
+        badge: 'Check-In',
+        shortLabel: isSingleTenant ? `Check-In ${roomLabel}` : `Masuk: ${tenantName}`,
+        title: `Mulai Sewa — ${tenantName} (${roomLabel})`,
+        subtitle: `${prop?.name || 'Properti'} · Jatuh tempo tiap tgl ${lease.due_day}${Number(lease.deposit_amount) > 0 ? ` · Deposit ${formatRupiah(lease.deposit_amount)}` : ''}`,
+        tenantId: lease.tenant_id,
+        leaseId: lease.id,
+        sortOrder: 1,
+      });
+    }
+
+    // Check-Out / Akhir Kontrak
+    if (lease.end_date && lease.end_date.slice(0, 7) === periodMonth) {
+      events.push({
+        id: `checkout-${lease.id}`,
+        dateKey: lease.end_date,
+        kind: 'checkout',
+        pillClass: 'cal-checkout',
+        tone: 'neutral',
+        badge: 'Check-Out',
+        shortLabel: isSingleTenant ? `Check-Out ${roomLabel}` : `Keluar: ${tenantName}`,
+        title: `Akhir Kontrak — ${tenantName} (${roomLabel})`,
+        subtitle: `Status deposit: ${lease.deposit_status}${lease.deposit_notes ? ` · ${lease.deposit_notes}` : ''}`,
+        tenantId: lease.tenant_id,
+        leaseId: lease.id,
+        sortOrder: 4,
+      });
+    }
+
+    // Jatuh Tempo Sewa Bulanan
+    const startPeriod = lease.start_date ? lease.start_date.slice(0, 7) : '';
+    const endPeriod = lease.end_date ? lease.end_date.slice(0, 7) : '';
+    const inv = state.invoices.find(
+      (i) => i.lease_id === lease.id && i.period_month === periodMonth
+    );
+    const withinLeaseSpan =
+      (!startPeriod || periodMonth >= startPeriod) &&
+      (!endPeriod || periodMonth <= endPeriod) &&
+      (lease.is_active || Boolean(endPeriod) || Boolean(inv));
+
+    if (withinLeaseSpan || inv) {
+      const clampedDay = Math.min(Math.max(1, Number(lease.due_day) || 1), daysInMonth);
+      const dueDateKey = `${periodMonth}-${String(clampedDay).padStart(2, '0')}`;
+
+      const beforeLeaseStart = Boolean(lease.start_date && dueDateKey < lease.start_date && !inv);
+      const afterLeaseEnd = Boolean(!lease.is_active && lease.end_date && dueDateKey > lease.end_date && !inv);
+      if (beforeLeaseStart || afterLeaseEnd) {
+        continue;
+      }
+
+      let kind = 'due_pending';
+      let pillClass = 'cal-due-pending';
+      let tone = 'primary';
+      let badge = 'Jatuh Tempo';
+      let subtitle = `${roomLabel} (${prop?.name || '-'}) · Sewa ${formatRupiah(room?.price_monthly || 0)} · Tagihan bulan ini belum dibuat`;
+
+      if (inv) {
+        if (inv.status === 'lunas') {
+          kind = 'due_paid';
+          pillClass = 'cal-due-paid';
+          tone = 'success';
+          badge = 'Jatuh Tempo · Lunas';
+        } else if (inv.status === 'menunggu_verifikasi') {
+          kind = 'due_verify';
+          pillClass = 'cal-due-verify';
+          tone = 'info';
+          badge = 'Verifikasi Bayar';
+        } else if (inv.status === 'jatuh_tempo' || (inv.status === 'belum_bayar' && dueDateKey < todayKey)) {
+          kind = 'due_overdue';
+          pillClass = 'cal-due-overdue';
+          tone = 'danger';
+          badge = inv.status === 'jatuh_tempo' ? 'Jatuh Tempo' : 'Belum Bayar (Lewat)';
+        } else {
+          kind = 'due_unpaid';
+          pillClass = 'cal-due-unpaid';
+          tone = 'warning';
+          badge = 'Belum Bayar';
+        }
+        subtitle = `${roomLabel} (${prop?.name || '-'}) · Total ${formatRupiah(inv.total_amount)}${inv.paid_at ? ` · Lunas ${formatDateID(inv.paid_at)}` : ''}`;
+      } else if (dueDateKey < todayKey && lease.is_active) {
+        pillClass = 'cal-due-unpaid';
+        tone = 'warning';
+        badge = 'Perlu Buat Tagihan';
+      }
+
+      events.push({
+        id: `due-${lease.id}-${periodMonth}`,
+        dateKey: dueDateKey,
+        kind,
+        pillClass,
+        tone,
+        badge,
+        shortLabel: isSingleTenant
+          ? `${inv ? (inv.status === 'lunas' ? 'Lunas' : 'Tagihan') : 'Jatuh Tempo'} ${roomLabel}`
+          : `${room?.room_number || '-'} · ${tenantName}`,
+        title: `Jatuh Tempo Sewa — ${tenantName} (${roomLabel})`,
+        subtitle,
+        tenantId: lease.tenant_id,
+        leaseId: lease.id,
+        invoiceId: inv?.id || null,
+        periodMonth,
+        sortOrder: 2,
+      });
+    }
+  }
+
+  // 2. Tanggal Pembayaran Lunas Aktual (paid_at)
+  for (const inv of state.invoices) {
+    if (!scopedLeaseIds.has(inv.lease_id)) continue;
+    if (inv.status !== 'lunas' || !inv.paid_at) continue;
+    const paidDateKey = toLocalDateKey(inv.paid_at);
+    if (!paidDateKey || paidDateKey.slice(0, 7) !== periodMonth) continue;
+
+    const lease = getLeaseById(inv.lease_id);
+    const room = lease ? getRoomById(lease.room_id) : null;
+    const tenant = lease ? getTenantById(lease.tenant_id) : null;
+    const tenantName = tenant?.full_name || 'Penghuni';
+    const roomLabel = room ? `Kamar ${room.room_number}` : 'Kamar -';
+
+    events.push({
+      id: `paid-${inv.id}`,
+      dateKey: paidDateKey,
+      kind: 'paid',
+      pillClass: 'cal-paid',
+      tone: 'success',
+      badge: 'Pembayaran Lunas',
+      shortLabel: isSingleTenant
+        ? `Bayar ${formatRupiah(inv.total_amount)}`
+        : `Lunas: ${tenantName}`,
+      title: `Tagihan Lunas — ${tenantName} (${roomLabel})`,
+      subtitle: `Periode ${formatPeriodMonth(inv.period_month)} · Nominal ${formatRupiah(inv.total_amount)}`,
+      tenantId: lease?.tenant_id || null,
+      leaseId: inv.lease_id,
+      invoiceId: inv.id,
+      sortOrder: 3,
+    });
+  }
+
+  // 3. Rencana Masuk Waiting List
+  for (const tenant of scopedTenants) {
+    if (!tenant.planned_move_in || tenant.planned_move_in.slice(0, 7) !== periodMonth) continue;
+    events.push({
+      id: `planned-${tenant.id}`,
+      dateKey: tenant.planned_move_in,
+      kind: 'planned',
+      pillClass: 'cal-planned',
+      tone: 'info',
+      badge: 'Rencana Masuk',
+      shortLabel: isSingleTenant ? 'Rencana Masuk' : `Rencana: ${tenant.full_name}`,
+      title: `Rencana Masuk Kos — ${tenant.full_name}`,
+      subtitle: `${tenant.status === 'waiting_list' ? 'Waiting List' : tenant.status} · WA: ${tenant.phone_wa || '-'}${tenant.notes ? ` · ${tenant.notes}` : ''}`,
+      tenantId: tenant.id,
+      sortOrder: 2,
+    });
+  }
+
+  // 4. Agenda / Catatan Khusus per Penghuni (tenant_events)
+  for (const ev of state.tenantEvents) {
+    if (!scopedTenantIds.has(ev.tenant_id)) continue;
+    if (!ev.event_date || ev.event_date.slice(0, 7) !== periodMonth) continue;
+    const tenant = getTenantById(ev.tenant_id);
+    const activeLease = state.leases.find((l) => l.tenant_id === ev.tenant_id && l.is_active);
+    const room = activeLease ? getRoomById(activeLease.room_id) : null;
+    const typeLabel = CALENDAR_EVENT_TYPE_LABELS[ev.event_type] || 'Agenda';
+
+    events.push({
+      id: `event-${ev.id}`,
+      eventId: ev.id,
+      dateKey: ev.event_date,
+      kind: 'agenda',
+      pillClass: ev.is_done ? 'cal-agenda-done' : 'cal-agenda',
+      tone: ev.is_done ? 'neutral' : 'warning',
+      badge: ev.is_done ? `${typeLabel} · Selesai` : typeLabel,
+      shortLabel: isSingleTenant ? ev.title : `${tenant?.full_name || 'Penghuni'}: ${ev.title}`,
+      title: `${ev.title}${isSingleTenant ? '' : ` — ${tenant?.full_name || 'Penghuni'}`}`,
+      subtitle: `${room ? `Kamar ${room.room_number} · ` : ''}${ev.notes || typeLabel}`,
+      tenantId: ev.tenant_id,
+      isDone: Boolean(ev.is_done),
+      sortOrder: ev.is_done ? 6 : 5,
+    });
+  }
+
+  return events.sort((a, b) => {
+    if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+    return a.sortOrder - b.sortOrder;
+  });
+}
+
+function renderCalendarTenantOptions() {
+  const select = $('calendarTenantSelect');
+  const scopedTenants = getCalendarScopedTenants();
+  const current = state.calendarTenantId;
+
+  select.innerHTML =
+    '<option value="all">Semua Penghuni Kos</option>' +
+    scopedTenants
+      .map((t) => {
+        const activeLease = state.leases.find((l) => l.tenant_id === t.id && l.is_active);
+        const room = activeLease ? getRoomById(activeLease.room_id) : null;
+        const statusLabel =
+          t.status === 'waiting_list' ? 'Waiting List' : t.status === 'alumni' ? 'Alumni' : 'Aktif';
+        const suffix = room ? `Kamar ${room.room_number}` : statusLabel;
+        return `<option value="${escapeHtml(t.id)}">${escapeHtml(t.full_name)} (${escapeHtml(suffix)})</option>`;
+      })
+      .join('');
+
+  select.value = current;
+  if (!select.value) {
+    select.value = 'all';
+    state.calendarTenantId = 'all';
+  }
+}
+
+function renderCalendarTenantProfile() {
+  const box = $('calendarTenantProfile');
+  if (state.calendarTenantId === 'all') {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  const tenant = getTenantById(state.calendarTenantId);
+  if (!tenant) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  const activeLease = state.leases.find((l) => l.tenant_id === tenant.id && l.is_active);
+  const latestLease =
+    activeLease || state.leases.find((l) => l.tenant_id === tenant.id) || null;
+  const room = latestLease ? getRoomById(latestLease.room_id) : null;
+  const prop = room ? getPropertyById(room.property_id) : null;
+  const normalizedWa = normalizeWhatsAppPhone(tenant.phone_wa);
+
+  const viewedMonth = isValidPeriodMonth(state.calendarMonth)
+    ? state.calendarMonth
+    : getCurrentMonthValue();
+  const monthInv = latestLease
+    ? state.invoices.find(
+        (i) => i.lease_id === latestLease.id && i.period_month === viewedMonth
+      )
+    : null;
+
+  const jumpMonth =
+    (tenant.planned_move_in && tenant.planned_move_in.slice(0, 7)) ||
+    (latestLease?.start_date && latestLease.start_date.slice(0, 7)) ||
+    '';
+
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="calendar-profile-main">
+      <div class="calendar-profile-avatar">${escapeHtml((tenant.full_name || 'P').charAt(0).toUpperCase())}</div>
+      <div>
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <strong style="font-size: 1.02rem;">${escapeHtml(tenant.full_name)}</strong>
+          ${renderTenantStatusBadge(tenant.status)}
+          ${room ? `<span class="tag-pill">Kamar ${escapeHtml(room.room_number)}${prop ? ` · ${escapeHtml(prop.name)}` : ''}</span>` : ''}
+        </div>
+        <div class="calendar-profile-meta">
+          ${
+            latestLease
+              ? `<span>Mulai sewa: <strong>${escapeHtml(formatDateID(latestLease.start_date))}</strong></span>
+                 <span>Jatuh tempo: <strong>Tgl ${escapeHtml(latestLease.due_day)}/bln</strong></span>
+                 <span>Deposit: <strong>${formatRupiah(latestLease.deposit_amount || 0)}</strong></span>`
+              : `<span>Belum memiliki kontrak aktif</span>`
+          }
+          ${
+            monthInv
+              ? `<span>Tagihan ${escapeHtml(formatPeriodMonth(viewedMonth))}: ${renderInvoiceStatusBadge(monthInv.status)}</span>`
+              : ''
+          }
+          ${
+            tenant.planned_move_in
+              ? `<span>Rencana masuk: <strong>${escapeHtml(formatDateID(tenant.planned_move_in))}</strong></span>`
+              : ''
+          }
+        </div>
+      </div>
+    </div>
+    <div class="action-group">
+      ${
+        jumpMonth && jumpMonth !== viewedMonth
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-cal-jump-month="${escapeHtml(jumpMonth)}">Ke Bulan Masuk</button>`
+          : ''
+      }
+      ${
+        normalizedWa
+          ? `<a class="btn btn-wa btn-sm" href="https://wa.me/${escapeHtml(normalizedWa)}" target="_blank" rel="noopener noreferrer">Chat WA</a>`
+          : ''
+      }
+      <button type="button" class="btn btn-primary btn-sm" data-cal-add-event-date="${escapeHtml(state.calendarSelectedDate)}">
+        + Agenda Penghuni
+      </button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnCalResetTenantFilter">Semua Penghuni</button>
+    </div>
+  `;
+
+  const resetBtn = $('btnCalResetTenantFilter');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      state.calendarTenantId = 'all';
+      renderCalendar();
+    });
+  }
+}
+
+function renderCalendarDetailEventCard(ev, { showDate = false } = {}) {
+  const canCreateInvoice = ev.kind === 'due_pending' && !ev.invoiceId && ev.leaseId;
+  const canInvoiceActions = Boolean(ev.invoiceId);
+  const inv = ev.invoiceId ? state.invoices.find((i) => i.id === ev.invoiceId) : null;
+  const tenant = ev.tenantId ? getTenantById(ev.tenantId) : null;
+  const isCustomAgenda = ev.kind === 'agenda' && ev.eventId;
+
+  return `
+    <div class="cal-detail-card tone-${escapeHtml(ev.tone || 'primary')}">
+      <div class="cal-detail-head">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.2rem;">
+            <span class="tag-pill">${escapeHtml(ev.badge)}</span>
+            ${showDate ? `<span class="text-muted" style="font-size: 0.74rem; font-weight: 600;">${escapeHtml(formatDateID(ev.dateKey))}</span>` : ''}
+          </div>
+          <div class="cal-detail-title" ${ev.isDone ? 'style="text-decoration: line-through; opacity: 0.72;"' : ''}>
+            ${escapeHtml(ev.title)}
+          </div>
+        </div>
+      </div>
+      <div class="cal-detail-meta">${escapeHtml(ev.subtitle)}</div>
+      <div class="action-group" style="margin-top: 0.2rem;">
+        ${
+          state.calendarTenantId === 'all' && tenant
+            ? `<button type="button" class="btn btn-ghost btn-sm" data-calendar-tenant="${escapeHtml(tenant.id)}">Fokus Penghuni</button>`
+            : ''
+        }
+        ${
+          canCreateInvoice
+            ? `<button type="button" class="btn btn-primary btn-sm" data-cal-create-invoice-lease="${escapeHtml(ev.leaseId)}" data-cal-create-invoice-period="${escapeHtml(ev.periodMonth || '')}">+ Buat Tagihan</button>`
+            : ''
+        }
+        ${
+          canInvoiceActions && inv
+            ? `<button type="button" class="btn btn-wa btn-sm" data-invoice-wa="${escapeHtml(inv.id)}">Kirim WA</button>
+               ${inv.status !== 'lunas' ? `<button type="button" class="btn btn-success-soft btn-sm" data-invoice-mark-paid="${escapeHtml(inv.id)}">Tandai Lunas</button>` : ''}`
+            : ''
+        }
+        ${
+          isCustomAgenda
+            ? `<button type="button" class="btn ${ev.isDone ? 'btn-secondary' : 'btn-success-soft'} btn-sm" data-cal-toggle-done="${escapeHtml(ev.eventId)}">${ev.isDone ? 'Buka Lagi' : 'Selesai'}</button>
+               <button type="button" class="btn btn-secondary btn-sm" data-cal-edit-event="${escapeHtml(ev.eventId)}">Edit</button>
+               <button type="button" class="btn btn-danger-soft btn-sm" data-cal-delete-event="${escapeHtml(ev.eventId)}">Hapus</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderCalendar() {
+  if (!isValidPeriodMonth(state.calendarMonth)) {
+    state.calendarMonth = getCurrentMonthValue();
+  }
+
+  $('calendarMigrationNotice').classList.toggle('hidden', state.tenantEventsTableReady);
+  $('calendarMonthInput').value = state.calendarMonth;
+
+  renderCalendarTenantOptions();
+  renderCalendarTenantProfile();
+
+  const [year, month] = state.calendarMonth.split('-').map(Number);
+  const events = buildCalendarMonthEvents(year, month);
+
+  // Pastikan tanggal terpilih berada di bulan yang sedang ditampilkan
+  if (!state.calendarSelectedDate || state.calendarSelectedDate.slice(0, 7) !== state.calendarMonth) {
+    const today = getTodayDateValue();
+    if (today.slice(0, 7) === state.calendarMonth) {
+      state.calendarSelectedDate = today;
+    } else if (events.length > 0) {
+      state.calendarSelectedDate = events[0].dateKey;
+    } else {
+      state.calendarSelectedDate = `${state.calendarMonth}-01`;
+    }
+  }
+
+  // Ringkasan KPI Kalender Bulan Ini
+  const dueEvents = events.filter((e) => e.kind.startsWith('due_'));
+  const paidEvents = dueEvents.filter((e) => e.kind === 'due_paid');
+  const pendingDueEvents = dueEvents.filter(
+    (e) => e.kind === 'due_unpaid' || e.kind === 'due_overdue' || e.kind === 'due_pending' || e.kind === 'due_verify'
+  );
+  const agendaAndMoveEvents = events.filter(
+    (e) => e.kind === 'agenda' || e.kind === 'checkin' || e.kind === 'checkout' || e.kind === 'planned'
+  );
+
+  $('calStatDueCount').textContent = String(dueEvents.length);
+  $('calStatPaidCount').textContent = String(paidEvents.length);
+  $('calStatPendingCount').textContent = String(pendingDueEvents.length);
+  $('calStatAgendaCount').textContent = String(agendaAndMoveEvents.length);
+
+  // Header Kalender
+  $('calendarMonthLabel').textContent = formatPeriodMonth(state.calendarMonth);
+  const selectedTenant =
+    state.calendarTenantId !== 'all' ? getTenantById(state.calendarTenantId) : null;
+  $('calendarScopeLabel').textContent = selectedTenant
+    ? `Jadwal khusus penghuni: ${selectedTenant.full_name}`
+    : 'Menampilkan jadwal seluruh penghuni sesuai filter properti';
+
+  // Indeks event per tanggal
+  const eventsByDate = new Map();
+  for (const ev of events) {
+    if (!eventsByDate.has(ev.dateKey)) eventsByDate.set(ev.dateKey, []);
+    eventsByDate.get(ev.dateKey).push(ev);
+  }
+
+  // Bangun Grid Kalender (Senin = 0 .. Minggu = 6)
+  const firstDay = new Date(year, month - 1, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7; // Convert Sun=0..Sat=6 -> Mon=0..Sun=6
+  const daysInMonth = getDaysInMonth(year, month);
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+  const gridStartDate = new Date(year, month - 1, 1 - startOffset);
+  const todayKey = getTodayDateValue();
+
+  const cellsHtml = [];
+  for (let i = 0; i < totalCells; i++) {
+    const cellDate = new Date(
+      gridStartDate.getFullYear(),
+      gridStartDate.getMonth(),
+      gridStartDate.getDate() + i
+    );
+    const cellDateKey = toLocalDateKey(cellDate);
+    const isOutside = cellDate.getMonth() + 1 !== month;
+    const isToday = cellDateKey === todayKey;
+    const isSelected = cellDateKey === state.calendarSelectedDate;
+    const dayEvents = eventsByDate.get(cellDateKey) || [];
+
+    const visiblePills = dayEvents.slice(0, 2);
+    const remaining = dayEvents.length - visiblePills.length;
+
+    cellsHtml.push(`
+      <button
+        type="button"
+        class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}"
+        data-cal-day="${escapeHtml(cellDateKey)}"
+        aria-label="${escapeHtml(formatLongDateID(cellDateKey))}, ${dayEvents.length} jadwal"
+      >
+        <div class="cal-cell-head">
+          <span class="cal-day-num tabular">${cellDate.getDate()}</span>
+          ${dayEvents.length > 0 ? `<span class="cal-cell-count tabular">${dayEvents.length}</span>` : ''}
+        </div>
+        <div class="cal-events-stack">
+          ${visiblePills
+            .map(
+              (ev) =>
+                `<span class="cal-pill ${escapeHtml(ev.pillClass)}" title="${escapeHtml(ev.title)}">${escapeHtml(ev.shortLabel)}</span>`
+            )
+            .join('')}
+          ${remaining > 0 ? `<span class="cal-more-label">+${remaining} lagi</span>` : ''}
+        </div>
+      </button>
+    `);
+  }
+  $('calendarGrid').innerHTML = cellsHtml.join('');
+
+  // Panel Detail Tanggal Terpilih
+  const selectedDayEvents = eventsByDate.get(state.calendarSelectedDate) || [];
+  $('calendarSelectedDateTitle').textContent = formatLongDateID(state.calendarSelectedDate);
+  $('calendarSelectedDateSub').textContent =
+    selectedDayEvents.length > 0
+      ? `${selectedDayEvents.length} jadwal pada tanggal ini`
+      : 'Belum ada jadwal tercatat pada tanggal ini';
+  $('btnAddEventOnSelectedDate').dataset.calAddEventDate = state.calendarSelectedDate;
+
+  const dayListEl = $('calendarDayEventsList');
+  if (selectedDayEvents.length === 0) {
+    dayListEl.innerHTML = `
+      <div class="empty-state" style="padding: 1.4rem 0.75rem;">
+        <h4>Tidak ada jadwal di tanggal ini</h4>
+        <p>Klik "+ Agenda" untuk menambahkan catatan janji bayar, izin, servis kamar, atau pengingat penghuni.</p>
+      </div>
+    `;
+  } else {
+    dayListEl.innerHTML = selectedDayEvents
+      .map((ev) => renderCalendarDetailEventCard(ev, { showDate: false }))
+      .join('');
+  }
+
+  // Panel Semua Jadwal Bulan Ini
+  const monthListEl = $('calendarMonthAgendaList');
+  if (events.length === 0) {
+    monthListEl.innerHTML = `
+      <div class="empty-state" style="padding: 1.4rem 0.75rem;">
+        <h4>Belum ada jadwal bulan ini</h4>
+        <p>Jadwal otomatis akan muncul dari kontrak sewa, tagihan, waiting list, atau agenda kustom penghuni.</p>
+      </div>
+    `;
+  } else {
+    monthListEl.innerHTML = events
+      .map((ev) => renderCalendarDetailEventCard(ev, { showDate: true }))
+      .join('');
+  }
+}
+
+function setCalendarMonth(newMonth) {
+  if (!isValidPeriodMonth(newMonth)) return;
+  state.calendarMonth = newMonth;
+  const today = getTodayDateValue();
+  state.calendarSelectedDate =
+    today.slice(0, 7) === newMonth ? today : `${newMonth}-01`;
+  renderCalendar();
+}
+
+function selectCalendarDate(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return;
+  state.calendarSelectedDate = dateKey;
+  const monthPart = dateKey.slice(0, 7);
+  if (monthPart !== state.calendarMonth) {
+    state.calendarMonth = monthPart;
+  }
+  renderCalendar();
+}
+
+function openTenantCalendar(tenantId, targetMonth = null) {
+  if (!tenantId) return;
+  const tenant = getTenantById(tenantId);
+  if (!tenant) return;
+
+  // Pastikan penghuni tidak tersembunyi akibat filter properti lain
+  if (state.selectedPropertyId !== 'all') {
+    const propRoomIds = new Set(getFilteredRoomsByGlobalProperty().map((r) => r.id));
+    const hasLeaseInSelectedProp = state.leases.some(
+      (l) => l.tenant_id === tenantId && propRoomIds.has(l.room_id)
+    );
+    if (!hasLeaseInSelectedProp) {
+      state.selectedPropertyId = 'all';
+      renderAll();
+    }
+  }
+
+  state.calendarTenantId = tenantId;
+  if (targetMonth && isValidPeriodMonth(targetMonth)) {
+    state.calendarMonth = targetMonth;
+    state.calendarSelectedDate = `${targetMonth}-01`;
+  }
+  switchTab('kalender');
+  renderCalendar();
+}
+
+function openCalendarEventModal({ eventId = null, presetTenantId = null, presetDate = null } = {}) {
+  if (!state.tenantEventsTableReady) {
+    showToast(
+      'Tabel tenant_events belum ada di database. Jalankan ulang file schema.sql terbaru di SQL Editor Supabase terlebih dahulu.',
+      'warning',
+      6000
+    );
+    return;
+  }
+
+  if (state.tenants.length === 0) {
+    showToast('Daftarkan penghuni terlebih dahulu sebelum menambahkan agenda kalender.', 'warning');
+    openTenantModal();
+    return;
+  }
+
+  const form = $('calendarEventForm');
+  form.reset();
+
+  const tenantSelect = $('calEventTenantId');
+  const scopedList = getCalendarScopedTenants();
+  const tenantChoices =
+    scopedList.length > 0
+      ? scopedList
+      : [...state.tenants].sort((a, b) =>
+          String(a.full_name || '').localeCompare(String(b.full_name || ''), 'id')
+        );
+
+  tenantSelect.innerHTML = tenantChoices
+    .map((t) => {
+      const activeLease = state.leases.find((l) => l.tenant_id === t.id && l.is_active);
+      const room = activeLease ? getRoomById(activeLease.room_id) : null;
+      return `<option value="${escapeHtml(t.id)}">${escapeHtml(t.full_name)}${room ? ` — Kamar ${escapeHtml(room.room_number)}` : ''}</option>`;
+    })
+    .join('');
+
+  if (eventId) {
+    const ev = state.tenantEvents.find((item) => item.id === eventId);
+    if (!ev) return;
+    $('calEventModalTitle').textContent = 'Edit Agenda Penghuni';
+    $('calEventId').value = ev.id;
+    tenantSelect.value = ev.tenant_id;
+    $('calEventDate').value = ev.event_date || getTodayDateValue();
+    $('calEventType').value = ev.event_type || 'catatan';
+    $('calEventTitle').value = ev.title || '';
+    $('calEventNotes').value = ev.notes || '';
+    $('calEventIsDone').checked = Boolean(ev.is_done);
+  } else {
+    $('calEventModalTitle').textContent = 'Tambah Agenda Penghuni';
+    $('calEventId').value = '';
+    const defaultTenant =
+      presetTenantId ||
+      (state.calendarTenantId !== 'all' ? state.calendarTenantId : '');
+    if (defaultTenant && state.tenants.some((t) => t.id === defaultTenant)) {
+      tenantSelect.value = defaultTenant;
+    }
+    $('calEventDate').value = presetDate || state.calendarSelectedDate || getTodayDateValue();
+    $('calEventType').value = 'janji_bayar';
+    $('calEventIsDone').checked = false;
+  }
+
+  openModal('modalCalendarEvent');
+}
+
+async function handleCalendarEventSubmit(e) {
+  e.preventDefault();
+  if (!state.tenantEventsTableReady) {
+    showToast(
+      'Tabel tenant_events belum tersedia. Jalankan ulang schema.sql di SQL Editor Supabase terlebih dahulu.',
+      'warning'
+    );
+    return;
+  }
+
+  const id = $('calEventId').value.trim();
+  const tenantId = $('calEventTenantId').value;
+  const eventDate = $('calEventDate').value;
+  const eventType = $('calEventType').value;
+  const title = $('calEventTitle').value.trim();
+  const notes = $('calEventNotes').value.trim();
+  const isDone = $('calEventIsDone').checked;
+
+  if (!tenantId || !eventDate || !title) {
+    showToast('Penghuni, tanggal, dan judul agenda wajib diisi.', 'warning');
+    return;
+  }
+
+  const activeLease = state.leases.find((l) => l.tenant_id === tenantId && l.is_active);
+  const payload = {
+    tenant_id: tenantId,
+    lease_id: activeLease?.id || null,
+    event_date: eventDate,
+    event_type: eventType,
+    title,
+    notes,
+    is_done: isDone,
+  };
+
+  const submitBtn = $('btnCalEventSubmit');
+  setButtonLoading(submitBtn, true);
+
+  try {
+    if (id) {
+      const { error } = await supabase.from('tenant_events').update(payload).eq('id', id);
+      if (error) throw error;
+      showToast('Agenda penghuni berhasil diperbarui.', 'success');
+    } else {
+      const { error } = await supabase.from('tenant_events').insert([payload]);
+      if (error) throw error;
+      showToast('Agenda penghuni berhasil ditambahkan ke kalender.', 'success');
+    }
+
+    closeModal('modalCalendarEvent');
+    state.calendarMonth = eventDate.slice(0, 7);
+    state.calendarSelectedDate = eventDate;
+    await loadAllData();
+  } catch (err) {
+    showToast(getFriendlyError(err), 'error');
+  } finally {
+    setButtonLoading(submitBtn, false);
+  }
+}
+
+async function handleToggleCalendarEventDone(eventId) {
+  const ev = state.tenantEvents.find((item) => item.id === eventId);
+  if (!ev) return;
+
+  try {
+    const nextDone = !ev.is_done;
+    const { error } = await supabase
+      .from('tenant_events')
+      .update({ is_done: nextDone })
+      .eq('id', eventId);
+    if (error) throw error;
+    showToast(nextDone ? 'Agenda ditandai selesai.' : 'Agenda dibuka kembali.', 'success');
+    await loadAllData();
+  } catch (err) {
+    showToast(getFriendlyError(err), 'error');
+  }
+}
+
+async function handleDeleteCalendarEvent(eventId) {
+  const ev = state.tenantEvents.find((item) => item.id === eventId);
+  if (!ev) return;
+
+  const ok = await showConfirm({
+    title: 'Hapus Agenda Penghuni',
+    message: `Hapus agenda "${ev.title}" dari kalender?`,
+    okText: 'Hapus Agenda',
+  });
+  if (!ok) return;
+
+  try {
+    const { error } = await supabase.from('tenant_events').delete().eq('id', eventId);
+    if (error) throw error;
+    showToast('Agenda berhasil dihapus.', 'success');
+    await loadAllData();
+  } catch (err) {
+    showToast(getFriendlyError(err), 'error');
   }
 }
 
@@ -2310,6 +3275,7 @@ function bindEvents() {
   $('qaAddTenant').addEventListener('click', () => openTenantModal());
   $('qaAddLease').addEventListener('click', () => openLeaseModal());
   $('qaAddInvoice').addEventListener('click', () => openInvoiceModal());
+  $('qaOpenCalendar').addEventListener('click', () => switchTab('kalender'));
 
   $('overviewMonthPicker').value = state.overviewMonth;
   $('overviewMonthPicker').addEventListener('change', (e) => {
@@ -2430,6 +3396,31 @@ function bindEvents() {
     $(id).addEventListener('input', recalculateInvoiceTotals);
   });
 
+  // Tab 5: Tenant Calendar Controls & Form
+  $('calendarTenantSelect').addEventListener('change', (e) => {
+    state.calendarTenantId = e.target.value || 'all';
+    renderCalendar();
+  });
+  $('btnCalPrevMonth').addEventListener('click', () => {
+    setCalendarMonth(shiftMonthValue(state.calendarMonth, -1));
+  });
+  $('btnCalNextMonth').addEventListener('click', () => {
+    setCalendarMonth(shiftMonthValue(state.calendarMonth, 1));
+  });
+  $('calendarMonthInput').addEventListener('change', (e) => {
+    setCalendarMonth(e.target.value || getCurrentMonthValue());
+  });
+  $('btnCalToday').addEventListener('click', () => {
+    state.calendarMonth = getCurrentMonthValue();
+    state.calendarSelectedDate = getTodayDateValue();
+    renderCalendar();
+  });
+  $('btnAddCalendarEvent').addEventListener('click', () => openCalendarEventModal());
+  $('btnAddEventOnSelectedDate').addEventListener('click', (e) => {
+    openCalendarEventModal({ presetDate: e.currentTarget.dataset.calAddEventDate || state.calendarSelectedDate });
+  });
+  $('calendarEventForm').addEventListener('submit', handleCalendarEventSubmit);
+
   // Copy WA Preview
   $('btnCopyWaMessage').addEventListener('click', async () => {
     const text = $('waPreviewMessage').textContent;
@@ -2503,6 +3494,25 @@ function bindEvents() {
       sendInvoiceWhatsAppDirect(target.dataset.invoiceWa);
     } else if (target.dataset.invoiceWaPreview) {
       openInvoiceWhatsAppPreview(target.dataset.invoiceWaPreview);
+    } else if (target.dataset.calendarTenant) {
+      openTenantCalendar(target.dataset.calendarTenant);
+    } else if (target.dataset.calDay) {
+      selectCalendarDate(target.dataset.calDay);
+    } else if (target.dataset.calJumpMonth) {
+      setCalendarMonth(target.dataset.calJumpMonth);
+    } else if (target.dataset.calAddEventDate) {
+      openCalendarEventModal({ presetDate: target.dataset.calAddEventDate });
+    } else if (target.dataset.calCreateInvoiceLease) {
+      openInvoiceModal({
+        presetLeaseId: target.dataset.calCreateInvoiceLease,
+        presetPeriodMonth: target.dataset.calCreateInvoicePeriod || null,
+      });
+    } else if (target.dataset.calToggleDone) {
+      handleToggleCalendarEventDone(target.dataset.calToggleDone);
+    } else if (target.dataset.calEditEvent) {
+      openCalendarEventModal({ eventId: target.dataset.calEditEvent });
+    } else if (target.dataset.calDeleteEvent) {
+      handleDeleteCalendarEvent(target.dataset.calDeleteEvent);
     }
   });
 

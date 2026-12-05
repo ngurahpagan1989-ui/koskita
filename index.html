@@ -165,6 +165,17 @@
           <span>Tagihan</span>
           <span id="navBadgeTagihan" class="nav-badge">0</span>
         </button>
+
+        <button type="button" class="nav-item" data-tab="kalender">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+          </svg>
+          <span>Kalender</span>
+          <span id="navBadgeKalender" class="nav-badge">0</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -281,6 +292,10 @@
             <button type="button" id="qaAddInvoice" class="btn btn-secondary btn-sm">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
               Buat Tagihan Bulanan
+            </button>
+            <button type="button" id="qaOpenCalendar" class="btn btn-secondary btn-sm">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              Kalender Penghuni
             </button>
             <div style="margin-left: auto; display: flex; align-items: center; gap: 0.45rem;">
               <label for="overviewMonthPicker" class="text-muted" style="font-size: 0.8rem; font-weight: 600;">Periode:</label>
@@ -594,6 +609,132 @@
           </div>
         </section>
 
+        <!-- ================================================================
+             TAB 5: KALENDER PENGHUNI KOST
+             ================================================================ -->
+        <section id="tab-kalender" class="tab-panel">
+          <div id="calendarMigrationNotice" class="config-alert hidden">
+            <strong>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+              Tabel Agenda Kustom (tenant_events) Belum Terpasang di Database
+            </strong>
+            <span>Jadwal otomatis (Check-in, Jatuh Tempo, Status Tagihan, Check-out, Waiting List) tetap aktif. Jalankan ulang file <code>schema.sql</code> terbaru di SQL Editor Supabase untuk menyimpan agenda/catatan kustom penghuni.</span>
+          </div>
+
+          <!-- Toolbar Pemilihan Penghuni & Navigasi Bulan -->
+          <div class="toolbar">
+            <div class="toolbar-filters">
+              <div class="calendar-tenant-picker">
+                <label for="calendarTenantSelect" class="sr-only">Pilih Penghuni</label>
+                <select id="calendarTenantSelect" class="form-control" aria-label="Filter kalender berdasarkan penghuni"></select>
+              </div>
+
+              <div class="calendar-month-nav">
+                <button type="button" id="btnCalPrevMonth" class="btn btn-secondary btn-icon" title="Bulan Sebelumnya" aria-label="Bulan Sebelumnya">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <input type="month" id="calendarMonthInput" class="form-control" style="width: auto;" aria-label="Pilih bulan kalender" />
+                <button type="button" id="btnCalNextMonth" class="btn btn-secondary btn-icon" title="Bulan Berikutnya" aria-label="Bulan Berikutnya">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+                <button type="button" id="btnCalToday" class="btn btn-secondary btn-sm">Hari Ini</button>
+              </div>
+            </div>
+
+            <button type="button" id="btnAddCalendarEvent" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              Tambah Agenda Penghuni
+            </button>
+          </div>
+
+          <!-- Kartu Profil Penghuni Terpilih (muncul saat memilih 1 penghuni) -->
+          <div id="calendarTenantProfile" class="calendar-profile-card glass hidden"></div>
+
+          <!-- Ringkasan Bulan Kalender -->
+          <div class="calendar-summary-strip">
+            <div class="deposit-card glass">
+              <small>Jatuh Tempo Bulan Ini</small>
+              <strong id="calStatDueCount" class="tabular text-primary">0</strong>
+            </div>
+            <div class="deposit-card glass">
+              <small>Tagihan Lunas</small>
+              <strong id="calStatPaidCount" class="tabular text-success">0</strong>
+            </div>
+            <div class="deposit-card glass">
+              <small>Belum Lunas / Terlambat</small>
+              <strong id="calStatPendingCount" class="tabular text-danger">0</strong>
+            </div>
+            <div class="deposit-card glass">
+              <small>Agenda &amp; Check-In/Out</small>
+              <strong id="calStatAgendaCount" class="tabular text-secondary">0</strong>
+            </div>
+          </div>
+
+          <!-- Workspace Kalender 2 Kolom -->
+          <div class="calendar-layout">
+            <div class="section-card glass calendar-board-card">
+              <div class="section-header">
+                <div>
+                  <h2 id="calendarMonthLabel" class="section-title">Desember 2026</h2>
+                  <p id="calendarScopeLabel" class="section-sub">Menampilkan jadwal seluruh penghuni</p>
+                </div>
+                <div class="cal-legend">
+                  <span class="cal-legend-item"><i class="cal-dot dot-due"></i>Jatuh Tempo</span>
+                  <span class="cal-legend-item"><i class="cal-dot dot-paid"></i>Lunas</span>
+                  <span class="cal-legend-item"><i class="cal-dot dot-overdue"></i>Terlambat</span>
+                  <span class="cal-legend-item"><i class="cal-dot dot-checkin"></i>Masuk/Keluar</span>
+                  <span class="cal-legend-item"><i class="cal-dot dot-agenda"></i>Agenda</span>
+                </div>
+              </div>
+
+              <div class="calendar-weekdays">
+                <span>Sen</span>
+                <span>Sel</span>
+                <span>Rab</span>
+                <span>Kam</span>
+                <span>Jum</span>
+                <span>Sab</span>
+                <span>Min</span>
+              </div>
+              <div id="calendarGrid" class="calendar-grid"></div>
+            </div>
+
+            <!-- Panel Detail Tanggal & Daftar Agenda Bulan Ini -->
+            <div class="calendar-side-col">
+              <div class="section-card glass">
+                <div class="section-header">
+                  <div>
+                    <h2 id="calendarSelectedDateTitle" class="section-title">Detail Tanggal</h2>
+                    <p id="calendarSelectedDateSub" class="section-sub">Klik tanggal pada kalender untuk melihat aktivitas penghuni</p>
+                  </div>
+                  <button type="button" id="btnAddEventOnSelectedDate" class="btn btn-primary btn-sm">
+                    + Agenda
+                  </button>
+                </div>
+                <div id="calendarDayEventsList" class="compact-list"></div>
+              </div>
+
+              <div class="section-card glass mt-3">
+                <div class="section-header">
+                  <div>
+                    <h2 class="section-title">Semua Jadwal Bulan Ini</h2>
+                    <p class="section-sub">Urutan kronologis jatuh tempo, check-in/out &amp; agenda</p>
+                  </div>
+                </div>
+                <div id="calendarMonthAgendaList" class="compact-list calendar-month-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
       </main>
     </div>
 
@@ -628,6 +769,15 @@
           <polyline points="14 2 14 8 20 8"></polyline>
         </svg>
         <span>Tagihan</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-tab="kalender">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+        <span>Kalender</span>
       </button>
     </nav>
   </div>
@@ -1148,7 +1298,64 @@
     </div>
   </div>
 
-  <!-- Modal 9: Konfirmasi Kustom -->
+  <!-- Modal 9: Tambah / Edit Agenda Kalender Penghuni -->
+  <div id="modalCalendarEvent" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="calEventModalTitle">
+    <div class="modal-dialog glass-strong">
+      <div class="modal-header">
+        <h3 id="calEventModalTitle">Tambah Agenda Penghuni</h3>
+        <button type="button" class="modal-close" data-close-modal="modalCalendarEvent" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="calendarEventForm">
+        <div class="modal-body">
+          <input type="hidden" id="calEventId" />
+
+          <div class="form-group">
+            <label for="calEventTenantId">Penghuni Kos *</label>
+            <select id="calEventTenantId" class="form-control" required></select>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="calEventDate">Tanggal Agenda *</label>
+              <input type="date" id="calEventDate" class="form-control" required />
+            </div>
+            <div class="form-group">
+              <label for="calEventType">Kategori Agenda *</label>
+              <select id="calEventType" class="form-control" required>
+                <option value="janji_bayar">Janji Bayar</option>
+                <option value="perpanjangan">Perpanjangan Kontrak</option>
+                <option value="izin">Izin / Pulang / Tamu</option>
+                <option value="servis">Servis / Perbaikan Kamar</option>
+                <option value="pengingat">Pengingat Khusus</option>
+                <option value="catatan">Catatan Lainnya</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="calEventTitle">Judul Agenda *</label>
+            <input type="text" id="calEventTitle" class="form-control" placeholder="Contoh: Janji transfer sewa, Servis AC kamar, Izin pulang kampung..." required />
+          </div>
+
+          <div class="form-group">
+            <label for="calEventNotes">Catatan Tambahan</label>
+            <textarea id="calEventNotes" class="form-control" rows="2" placeholder="Detail agenda atau pengingat untuk penghuni ini..."></textarea>
+          </div>
+
+          <label class="facility-chip-label" style="width: 100%; border-radius: 10px; padding: 0.55rem 0.75rem;">
+            <input type="checkbox" id="calEventIsDone" />
+            Tandai agenda ini sudah selesai
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="modalCalendarEvent">Batal</button>
+          <button type="submit" id="btnCalEventSubmit" class="btn btn-primary">Simpan Agenda</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 10: Konfirmasi Kustom -->
   <div id="modalConfirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
     <div class="modal-dialog modal-sm glass-strong">
       <div class="modal-header">

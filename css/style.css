@@ -1984,11 +1984,12 @@ textarea.form-control {
   display: inline-block;
 }
 
-.cal-dot.dot-due     { background: #0f766e; }
-.cal-dot.dot-paid    { background: #10b981; }
-.cal-dot.dot-overdue { background: #e11d48; }
-.cal-dot.dot-checkin { background: #2563eb; }
-.cal-dot.dot-agenda  { background: #d97706; }
+.cal-dot.dot-occupied { background: #14b8a6; box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.25); }
+.cal-dot.dot-due      { background: #0f766e; }
+.cal-dot.dot-paid     { background: #10b981; }
+.cal-dot.dot-overdue  { background: #e11d48; }
+.cal-dot.dot-checkin  { background: #2563eb; }
+.cal-dot.dot-agenda   { background: #d97706; }
 
 .calendar-weekdays {
   display: grid;
@@ -2041,6 +2042,31 @@ textarea.form-control {
   background: rgba(248, 250, 252, 0.45);
 }
 
+.cal-cell.is-occupied {
+  background: linear-gradient(155deg, rgba(204, 251, 241, 0.72) 0%, rgba(236, 253, 245, 0.85) 100%);
+  border-color: rgba(15, 118, 110, 0.28);
+}
+
+.cal-cell.is-occupied.is-outside {
+  opacity: 0.62;
+}
+
+.cal-cell.is-occupied-in-calc {
+  background: linear-gradient(155deg, rgba(153, 246, 228, 0.65) 0%, rgba(209, 250, 229, 0.86) 100%);
+  border-color: rgba(15, 118, 110, 0.48);
+  box-shadow: inset 0 -3px 0 #0f766e;
+}
+
+.cal-cell.is-stay-start {
+  border-color: #2563eb;
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.cal-cell.is-stay-end {
+  border-color: #e11d48;
+  box-shadow: inset -3px 0 0 #e11d48;
+}
+
 .cal-cell.is-today {
   border-color: rgba(15, 118, 110, 0.55);
   box-shadow: inset 0 0 0 1px rgba(15, 118, 110, 0.25);
@@ -2049,7 +2075,170 @@ textarea.form-control {
 .cal-cell.is-selected {
   background: #ffffff;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+}
+
+.cal-cell.is-occupied.is-selected {
+  background: linear-gradient(155deg, rgba(204, 251, 241, 0.85) 0%, #ffffff 100%);
+}
+
+.cal-stay-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: #0f766e;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  padding: 0.05rem 0.32rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.cal-stay-tag.tag-start {
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.cal-stay-tag.tag-end {
+  color: #be123c;
+  border-color: #fecdd3;
+  background: #fff1f2;
+}
+
+/* Stay Duration Tracker & Prorata Calculator Card */
+.stay-tracker-card {
+  border-left: 4px solid #0d9488;
+}
+
+.stay-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+  margin-bottom: 0.75rem;
+}
+
+.btn-link-inline {
+  border: none;
+  background: none;
+  color: var(--danger-text);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.stay-options-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.85rem;
+}
+
+.stay-result-box {
+  border-radius: var(--radius-md);
+  padding: 1rem 1.15rem;
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.08) 0%, rgba(14, 165, 233, 0.08) 100%);
+  border: 1px solid var(--primary-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.stay-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.stay-days-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.stay-days-big {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+}
+
+.stay-price-metric {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.18rem;
+}
+
+.stay-price-big {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--primary);
+  letter-spacing: -0.02em;
+}
+
+.stay-price-strike {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.stay-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.stay-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0f766e 0%, #14b8a6 100%);
+  transition: width 0.25s var(--ease);
+}
+
+.stay-progress-fill.is-half {
+  background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+}
+
+.stay-result-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--primary-border);
+}
+
+.day-stay-banner {
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  background: rgba(204, 251, 241, 0.55);
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  margin-bottom: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--text-main);
+}
+
+.day-stay-banner.is-empty-day {
+  background: rgba(241, 245, 249, 0.78);
+  border-color: rgba(203, 213, 225, 0.7);
+  color: var(--text-secondary);
 }
 
 .cal-cell-head {
@@ -2453,6 +2642,9 @@ textarea.form-control {
   .cal-yearly-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .stay-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .dashboard-grid,
   .calendar-layout {
     grid-template-columns: 1fr;
@@ -2546,6 +2738,19 @@ textarea.form-control {
 
   .cal-yearly-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stay-controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stay-price-metric {
+    text-align: left;
+    align-items: flex-start;
+  }
+
+  .cal-stay-tag {
+    display: none;
   }
 
   .cal-tenant-chip {

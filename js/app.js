@@ -54,6 +54,15 @@ const state = {
   calendarTenantId: 'all',
   calendarRosterSearch: '',
   calendarRosterFilter: 'all',
+
+  // Stay Duration & Prorata Calculator State
+  stayCalcMode: 'cycle', // 'cycle' | 'month' | 'custom'
+  stayCalcPricingMode: 'half_month', // 'half_month' | 'prorata_exact' | 'daily_custom'
+  stayHalfThreshold: 15,
+  stayCustomDailyRate: 50000,
+  stayCalcInclusive: true,
+  staySimEndByTenant: {},
+  stayCustomStartByTenant: {},
 };
 
 let confirmResolver = null;
@@ -153,6 +162,19 @@ function diffDaysBetweenKeys(fromKey, toKey) {
   const b = parseLocalDate(toKey);
   if (!a || !b) return 0;
   return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+function addDaysToKey(dateKey, deltaDays) {
+  const dt = parseLocalDate(dateKey);
+  if (!dt) return '';
+  dt.setDate(dt.getDate() + deltaDays);
+  return toLocalDateKey(dt);
+}
+
+function countOccupiedDays(startKey, endKey, inclusive = true) {
+  if (!startKey || !endKey || endKey < startKey) return 0;
+  const diff = diffDaysBetweenKeys(startKey, endKey);
+  return inclusive ? diff + 1 : Math.max(0, diff);
 }
 
 function formatDueCountdown(dateKey, todayKey = getTodayDateValue()) {
@@ -508,6 +530,8 @@ function resetAppDataState() {
   state.tenantEventsTableReady = true;
   state.selectedPropertyId = 'all';
   state.calendarTenantId = 'all';
+  state.staySimEndByTenant = {};
+  state.stayCustomStartByTenant = {};
 }
 
 async function handleConfigSubmit(e) {
@@ -1987,7 +2011,7 @@ async function handleLeaseSubmit(e) {
   }
 }
 
-function openEndLeaseModal(leaseId) {
+function openEndLeaseModal(leaseId, presetEndDate = null) {
   const lease = getLeaseById(leaseId);
   if (!lease) return;
   const room = getRoomById(lease.room_id);
@@ -1995,7 +2019,10 @@ function openEndLeaseModal(leaseId) {
 
   $('endLeaseForm').reset();
   $('endLeaseId').value = lease.id;
-  $('endLeaseDate').value = getTodayDateValue();
+  $('endLeaseDate').value =
+    presetEndDate && /^\d{4}-\d{2}-\d{2}$/.test(presetEndDate)
+      ? presetEndDate
+      : getTodayDateValue();
   $('endLeaseDepositStatus').value = Number(lease.deposit_amount) > 0 ? 'dikembalikan' : lease.deposit_status;
   $('endLeaseDepositNotes').value = lease.deposit_notes || '';
   $('endLeaseRoomNextStatus').value = 'kosong';
@@ -2156,6 +2183,8 @@ function renderInvoices() {
         detailParts.push(
           `Tambahan ${formatRupiah(inv.extra_cost)}${inv.extra_notes ? ` (${inv.extra_notes})` : ''}`
         );
+      } else if (inv.extra_notes) {
+        detailParts.push(`Catatan: ${inv.extra_notes}`);
       }
       if (Number(inv.discount_amount) > 0) {
         detailParts.push(`Diskon -${formatRupiah(inv.discount_amount)}`);
@@ -2328,7 +2357,12 @@ function recalculateInvoiceTotals() {
   };
 }
 
-function openInvoiceModal({ invoiceId = null, presetLeaseId = null, presetPeriodMonth = null } = {}) {
+function openInvoiceModal({
+  invoiceId = null,
+  presetLeaseId = null,
+  presetPeriodMonth = null,
+  presetStayCalc = null,
+} = {}) {
   const form = $('invoiceForm');
   form.reset();
 
@@ -2430,6 +2464,19 @@ function openInvoiceModal({ invoiceId = null, presetLeaseId = null, presetPeriod
     $('invStatus').value = 'belum_bayar';
 
     applyLeaseDefaultsToInvoiceForm();
+
+    if (presetStayCalc) {
+      if (typeof presetStayCalc.baseRent === 'number') {
+        $('invBaseRent').value = Math.round(Math.max(0, presetStayCalc.baseRent));
+      }
+      if (typeof presetStayCalc.discount === 'number') {
+        $('invDiscount').value = Math.round(Math.max(0, presetStayCalc.discount));
+      }
+      if (presetStayCalc.extraNotes) {
+        $('invExtraNotes').value = presetStayCalc.extraNotes;
+      }
+      recalculateInvoiceTotals();
+    }
   }
 
   openModal('modalInvoice');
@@ -2640,7 +2687,11 @@ function buildWhatsAppInvoicePayload(invoiceId) {
   }
 
   if (Number(inv.discount_amount) > 0) {
-    lines.push(`• Diskon: -${formatRupiah(inv.discount_amount)}`);
+    lines.push(`• Diskon / Potongan: -${formatRupiah(inv.discount_amount)}`);
+  }
+
+  if (Number(inv.extra_cost) <= 0 && inv.extra_notes) {
+    lines.push(`• Keterangan: ${inv.extra_notes}`);
   }
 
   const statusTextMap = {
@@ -2742,6 +2793,566 @@ CREATE POLICY "tenant_events_owner_all" ON public.tenant_events
   WITH CHECK (auth.uid() = user_id);`;
 
 const calendarEventRegistry = new Map();
+
+// =============================================================================
+// TRACKING HARI HUNIAN & KALKULATOR PRORATA / SETENGAH HARGA PER PENGHUNI
+// =============================================================================
+function getPrimaryLeaseForTenant(tenantId) {
+  if (!tenantId || tenantId === 'all') return null;
+  const active = state.leases.find((l) => l.tenant_id === tenantId && l.is_active);
+  if (active) return active;
+  const tenantLeases = state.leases
+    .filter((l) => l.tenant_id === tenantId)
+    .sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')));
+  return tenantLeases[0] || null;
+}
+
+function getEffectiveStayEndKey(tenantId, lease) {
+  const simEnd = state.staySimEndByTenant[tenantId];
+  if (simEnd && /^\d{4}-\d{2}-\d{2}$/.test(simEnd)) return simEnd;
+  if (lease?.end_date && /^\d{4}-\d{2}-\d{2}$/.test(lease.end_date)) return lease.end_date;
+  return '';
+}
+
+function getTenantMonthOccupiedDays(tenantId, year, month1Based) {
+  const periodMonth = `${year}-${String(month1Based).padStart(2, '0')}`;
+  const daysInMonth = getDaysInMonth(year, month1Based);
+  const monthStart = `${periodMonth}-01`;
+  const monthEnd = `${periodMonth}-${String(daysInMonth).padStart(2, '0')}`;
+
+  const leases = state.leases.filter((l) => l.tenant_id === tenantId);
+  if (leases.length === 0) {
+    return { occupiedDays: 0, daysInMonth };
+  }
+
+  const simEnd = state.staySimEndByTenant[tenantId] || '';
+  const occupiedDateSet = new Set();
+
+  for (const lease of leases) {
+    if (!lease.start_date) continue;
+    const endLimit =
+      lease.is_active && simEnd
+        ? simEnd
+        : lease.end_date || '';
+    const effStart = lease.start_date > monthStart ? lease.start_date : monthStart;
+    const effEnd = endLimit && endLimit < monthEnd ? endLimit : monthEnd;
+    if (effEnd < effStart) continue;
+    let cur = effStart;
+    while (cur && cur <= effEnd) {
+      occupiedDateSet.add(cur);
+      cur = addDaysToKey(cur, 1);
+    }
+  }
+
+  return { occupiedDays: occupiedDateSet.size, daysInMonth };
+}
+
+function buildLeaseCycleFromMonth(anchorDay, year, month1Based) {
+  const period = `${year}-${String(month1Based).padStart(2, '0')}`;
+  const clampedStartDay = Math.min(Math.max(1, anchorDay), getDaysInMonth(year, month1Based));
+  const cycleStart = `${period}-${String(clampedStartDay).padStart(2, '0')}`;
+
+  const nextPeriod = shiftMonthValue(period, 1);
+  const [ny, nm] = nextPeriod.split('-').map(Number);
+  const clampedNextDay = Math.min(Math.max(1, anchorDay), getDaysInMonth(ny, nm));
+  const nextAnchor = `${nextPeriod}-${String(clampedNextDay).padStart(2, '0')}`;
+  const cycleEnd = addDaysToKey(nextAnchor, -1);
+  const cycleTotalDays = countOccupiedDays(cycleStart, cycleEnd, true);
+
+  return { cycleStart, cycleEnd, cycleTotalDays, period };
+}
+
+function computeLeaseCycleWindow(lease, year, month1Based, effectiveEndKey) {
+  const startDt = lease?.start_date ? parseLocalDate(lease.start_date) : null;
+  // Prioritaskan tanggal masuk (start_date) sebagai anchor siklus 1 bulan hunian, fallback ke due_day
+  const anchorDay = Math.min(
+    31,
+    Math.max(1, (startDt ? startDt.getDate() : 0) || Number(lease?.due_day) || 1)
+  );
+
+  const currCycle = buildLeaseCycleFromMonth(anchorDay, year, month1Based);
+  if (anchorDay === 1) {
+    return currCycle;
+  }
+
+  const prevPeriod = shiftMonthValue(`${year}-${String(month1Based).padStart(2, '0')}`, -1);
+  const [py, pm] = prevPeriod.split('-').map(Number);
+  const prevCycle = buildLeaseCycleFromMonth(anchorDay, py, pm);
+
+  const calcOverlapDays = (cycle) => {
+    const startBound =
+      lease?.start_date && lease.start_date > cycle.cycleStart
+        ? lease.start_date
+        : cycle.cycleStart;
+    const endBound =
+      effectiveEndKey && effectiveEndKey < cycle.cycleEnd
+        ? effectiveEndKey
+        : cycle.cycleEnd;
+    return countOccupiedDays(startBound, endBound, true);
+  };
+
+  const currDays = calcOverlapDays(currCycle);
+  const prevDays = calcOverlapDays(prevCycle);
+  const viewedPeriod = `${year}-${String(month1Based).padStart(2, '0')}`;
+
+  // Jika penghuni sudah cabut sebelum tanggal jatuh tempo di bulan ini, otomatis tampilkan siklus yang menyambung dari bulan sebelumnya
+  if (currDays === 0 && prevDays > 0) {
+    return prevCycle;
+  }
+  if (effectiveEndKey && effectiveEndKey.slice(0, 7) === viewedPeriod && effectiveEndKey < currCycle.cycleStart && prevDays > 0) {
+    return prevCycle;
+  }
+  if (
+    state.calendarSelectedDate &&
+    state.calendarSelectedDate.slice(0, 7) === viewedPeriod &&
+    state.calendarSelectedDate < currCycle.cycleStart &&
+    prevDays > 0
+  ) {
+    return prevCycle;
+  }
+  return currCycle;
+}
+
+function computeTenantStayCalculation(tenantId) {
+  if (!tenantId || tenantId === 'all') return null;
+  const tenant = getTenantById(tenantId);
+  if (!tenant) return null;
+
+  const lease = getPrimaryLeaseForTenant(tenantId);
+  const room = lease ? getRoomById(lease.room_id) : null;
+  const prop = room ? getPropertyById(room.property_id) : null;
+  const monthlyRent = Math.round(toNonNegativeNumber(room?.price_monthly));
+
+  const viewedMonth = isValidPeriodMonth(state.calendarMonth)
+    ? state.calendarMonth
+    : getCurrentMonthValue();
+  const [year, month] = viewedMonth.split('-').map(Number);
+  const daysInViewedMonth = getDaysInMonth(year, month);
+
+  const simEndKey = state.staySimEndByTenant[tenantId] || '';
+  const effectiveEndKey = getEffectiveStayEndKey(tenantId, lease);
+  const isSimulatedEnd = Boolean(simEndKey);
+
+  const mode = state.stayCalcMode || 'cycle';
+  const pricingMode = state.stayCalcPricingMode || 'half_month';
+  const inclusive = Boolean(state.stayCalcInclusive);
+  const halfThreshold = Math.min(30, Math.max(1, Math.round(toNonNegativeNumber(state.stayHalfThreshold)) || 15));
+  const customDailyRate = Math.round(toNonNegativeNumber(state.stayCustomDailyRate));
+
+  let windowStart = `${viewedMonth}-01`;
+  let windowEnd = `${viewedMonth}-${String(daysInViewedMonth).padStart(2, '0')}`;
+  let cycleTotalDays = daysInViewedMonth;
+  let occupiedStart = '';
+  let occupiedEnd = '';
+  let cycleLabel = '';
+  let billingPeriod = viewedMonth;
+
+  if (mode === 'custom') {
+    const defaultStart =
+      state.stayCustomStartByTenant[tenantId] ||
+      lease?.start_date ||
+      tenant.planned_move_in ||
+      windowStart;
+    const defaultEnd = effectiveEndKey || getTodayDateValue();
+    occupiedStart = defaultStart;
+    occupiedEnd = defaultEnd;
+    windowStart = occupiedStart;
+    windowEnd = occupiedEnd;
+    const startDt = parseLocalDate(occupiedStart);
+    cycleTotalDays = startDt
+      ? getDaysInMonth(startDt.getFullYear(), startDt.getMonth() + 1)
+      : 30;
+    billingPeriod = occupiedStart ? occupiedStart.slice(0, 7) : viewedMonth;
+    cycleLabel = 'Rentang tanggal kustom';
+  } else if (mode === 'month') {
+    if (lease?.start_date) {
+      occupiedStart = lease.start_date > windowStart ? lease.start_date : windowStart;
+      occupiedEnd = effectiveEndKey && effectiveEndKey < windowEnd ? effectiveEndKey : windowEnd;
+    } else if (tenant.planned_move_in && effectiveEndKey) {
+      occupiedStart = tenant.planned_move_in > windowStart ? tenant.planned_move_in : windowStart;
+      occupiedEnd = effectiveEndKey < windowEnd ? effectiveEndKey : windowEnd;
+    }
+    cycleLabel = `Bulan kalender ${formatPeriodMonth(viewedMonth)} (${daysInViewedMonth} hari)`;
+  } else {
+    // mode === 'cycle'
+    if (lease) {
+      const cycle = computeLeaseCycleWindow(lease, year, month, effectiveEndKey);
+      windowStart = cycle.cycleStart;
+      windowEnd = cycle.cycleEnd;
+      cycleTotalDays = cycle.cycleTotalDays;
+      billingPeriod = cycle.period;
+      occupiedStart = lease.start_date > windowStart ? lease.start_date : windowStart;
+      occupiedEnd = effectiveEndKey && effectiveEndKey < windowEnd ? effectiveEndKey : windowEnd;
+      cycleLabel = `Siklus sewa ${formatDateID(windowStart)} – ${formatDateID(windowEnd)} (${cycleTotalDays} hari)`;
+    } else {
+      cycleLabel = 'Belum memiliki kontrak aktif (gunakan mode Rentang Kustom untuk simulasi)';
+    }
+  }
+
+  const occupiedDays =
+    occupiedStart && occupiedEnd && occupiedEnd >= occupiedStart
+      ? countOccupiedDays(occupiedStart, occupiedEnd, inclusive)
+      : 0;
+
+  const occupancyPct =
+    cycleTotalDays > 0 ? Math.min(100, Math.round((occupiedDays / cycleTotalDays) * 100)) : 0;
+  const dailyAvgRate = cycleTotalDays > 0 ? Math.round(monthlyRent / cycleTotalDays) : 0;
+
+  let payableAmount = 0;
+  let ruleLabel = 'Tidak Dihuni (Rp 0)';
+  let isReduced = false;
+
+  if (occupiedDays <= 0) {
+    payableAmount = 0;
+    ruleLabel = 'Tidak Dihuni (0 hari)';
+    isReduced = monthlyRent > 0;
+  } else if (pricingMode === 'half_month') {
+    if (occupiedDays <= halfThreshold) {
+      payableAmount = Math.round(monthlyRent * 0.5);
+      ruleLabel = `Setengah Harga (50% · ≤ ${halfThreshold} hari)`;
+      isReduced = true;
+    } else {
+      payableAmount = monthlyRent;
+      ruleLabel = `Harga Penuh (100% · > ${halfThreshold} hari)`;
+      isReduced = false;
+    }
+  } else if (pricingMode === 'prorata_exact') {
+    const rawRatio =
+      mode === 'custom'
+        ? occupiedDays / Math.max(1, cycleTotalDays)
+        : Math.min(1, occupiedDays / Math.max(1, cycleTotalDays));
+    payableAmount = Math.round(monthlyRent * rawRatio);
+    ruleLabel = `Prorata Harian (${occupiedDays}/${cycleTotalDays} hari)`;
+    isReduced = payableAmount < monthlyRent;
+  } else {
+    payableAmount = Math.round(occupiedDays * customDailyRate);
+    ruleLabel = `Tarif Harian (${occupiedDays} hr × ${formatRupiah(customDailyRate)})`;
+    isReduced = payableAmount < monthlyRent;
+  }
+
+  const discountAmount = Math.max(0, monthlyRent - payableAmount);
+
+  return {
+    tenant,
+    lease,
+    room,
+    prop,
+    mode,
+    pricingMode,
+    inclusive,
+    halfThreshold,
+    customDailyRate,
+    windowStart,
+    windowEnd,
+    cycleTotalDays,
+    cycleLabel,
+    occupiedStart,
+    occupiedEnd,
+    occupiedDays,
+    occupancyPct,
+    monthlyRent,
+    dailyAvgRate,
+    payableAmount,
+    discountAmount,
+    ruleLabel,
+    isReduced,
+    isSimulatedEnd,
+    effectiveEndKey,
+    billingPeriod,
+  };
+}
+
+function getDateStayStatusForTenant(tenantId, dateKey, stayCalc) {
+  if (!tenantId || tenantId === 'all' || !dateKey) {
+    return { isOccupied: false, inCalcRange: false, isStart: false, isEnd: false, dayIndex: null };
+  }
+
+  const tenantLeases = state.leases.filter((l) => l.tenant_id === tenantId);
+  const simEnd = state.staySimEndByTenant[tenantId] || '';
+  let isOccupied = false;
+  let isStart = false;
+  let isEnd = false;
+
+  for (const l of tenantLeases) {
+    if (!l.start_date) continue;
+    const endLimit = l.is_active && simEnd ? simEnd : l.end_date || '';
+    if (dateKey === l.start_date) isStart = true;
+    if (endLimit && dateKey === endLimit) isEnd = true;
+    if (dateKey >= l.start_date && (!endLimit || dateKey <= endLimit)) {
+      isOccupied = true;
+    }
+  }
+
+  let inCalcRange = false;
+  let dayIndex = null;
+  if (
+    stayCalc &&
+    stayCalc.occupiedDays > 0 &&
+    stayCalc.occupiedStart &&
+    stayCalc.occupiedEnd &&
+    dateKey >= stayCalc.occupiedStart &&
+    dateKey <= stayCalc.occupiedEnd
+  ) {
+    inCalcRange = true;
+    isOccupied = true;
+    dayIndex = diffDaysBetweenKeys(stayCalc.occupiedStart, dateKey) + 1;
+    if (dateKey === stayCalc.occupiedStart) isStart = true;
+    if (stayCalc.effectiveEndKey && dateKey === stayCalc.effectiveEndKey) isEnd = true;
+  }
+
+  return { isOccupied, inCalcRange, isStart, isEnd, dayIndex };
+}
+
+function renderStayTrackerCard(stayCalc) {
+  const card = $('calendarStayTrackerCard');
+  if (!card) return;
+
+  if (!stayCalc) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  card.classList.remove('hidden');
+
+  document.querySelectorAll('[data-stay-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.stayMode === stayCalc.mode);
+  });
+
+  const startInput = $('stayCalcStartDate');
+  const endInput = $('stayCalcEndDate');
+  startInput.value = stayCalc.occupiedStart || stayCalc.windowStart || '';
+  startInput.disabled = stayCalc.mode !== 'custom';
+  endInput.value =
+    stayCalc.mode === 'custom'
+      ? stayCalc.occupiedEnd || ''
+      : stayCalc.effectiveEndKey || '';
+
+  $('btnStayResetEndDate').classList.toggle('hidden', !stayCalc.isSimulatedEnd);
+  $('stayCalcPricingMode').value = stayCalc.pricingMode;
+  if (document.activeElement !== $('stayHalfThreshold')) {
+    $('stayHalfThreshold').value = String(stayCalc.halfThreshold);
+  }
+  if (document.activeElement !== $('stayCustomDailyRate')) {
+    $('stayCustomDailyRate').value = String(stayCalc.customDailyRate);
+  }
+  $('stayCalcInclusive').checked = stayCalc.inclusive;
+  $('stayHalfThresholdWrap').classList.toggle('hidden', stayCalc.pricingMode !== 'half_month');
+  $('stayCustomDailyRateWrap').classList.toggle('hidden', stayCalc.pricingMode !== 'daily_custom');
+
+  $('stayTrackerSub').textContent = stayCalc.room
+    ? `Kamar ${stayCalc.room.room_number} · Sewa bulanan ${formatRupiah(stayCalc.monthlyRent)} (rata-rata ${formatRupiah(stayCalc.dailyAvgRate)}/hari)`
+    : 'Pilih rentang tanggal atau buat kontrak sewa untuk menghitung biaya hunian harian/setengah harga';
+  $('stayCycleHint').textContent = stayCalc.cycleLabel;
+
+  const resultBox = $('stayCalcResultBox');
+  if (!stayCalc.lease && stayCalc.mode !== 'custom') {
+    resultBox.innerHTML = `
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+        <div>
+          <strong>${escapeHtml(stayCalc.tenant.full_name)} belum memiliki kontrak sewa.</strong>
+          <div class="text-muted" style="font-size: 0.82rem; margin-top: 0.2rem;">
+            Buat kontrak terlebih dahulu atau klik mode <strong>Rentang Kustom</strong> di atas untuk simulasi hitung hari.
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-lease-for-tenant="${escapeHtml(stayCalc.tenant.id)}">
+          + Buat Kontrak
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  const unitLabel = stayCalc.inclusive ? 'hari' : 'malam';
+  const rangeText =
+    stayCalc.occupiedDays > 0
+      ? `${formatDateID(stayCalc.occupiedStart)} s/d ${formatDateID(stayCalc.occupiedEnd)}${stayCalc.isSimulatedEnd ? ' (simulasi cabut)' : stayCalc.lease?.end_date ? ' (check-out)' : ' (aktif penuh)'}`
+      : 'Tidak ada hari hunian pada periode ini';
+
+  const canEndLease = Boolean(stayCalc.lease?.is_active && stayCalc.effectiveEndKey);
+  const canCreateInvoice = Boolean(stayCalc.lease);
+  const canSendWa = Boolean(normalizeWhatsAppPhone(stayCalc.tenant.phone_wa));
+
+  resultBox.innerHTML = `
+    <div class="stay-result-top">
+      <div class="stay-days-metric">
+        <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+          <span class="badge ${stayCalc.occupiedDays === 0 ? 'badge-neutral' : stayCalc.isReduced ? 'badge-warning' : 'badge-success'}">
+            ${escapeHtml(stayCalc.ruleLabel)}
+          </span>
+          <span class="tag-pill tabular">${stayCalc.occupancyPct}% dari ${stayCalc.cycleTotalDays} hr</span>
+        </div>
+        <div class="stay-days-big tabular">
+          ${stayCalc.occupiedDays} ${unitLabel} <span class="text-muted" style="font-size: 0.9rem; font-weight: 600;">/ ${stayCalc.cycleTotalDays} hari</span>
+        </div>
+        <div class="cell-sub" style="font-size: 0.8rem;">Periode dihuni: <strong>${escapeHtml(rangeText)}</strong></div>
+      </div>
+
+      <div class="stay-price-metric">
+        <span class="text-muted" style="font-size: 0.78rem; font-weight: 600;">Estimasi Sewa Dibayar</span>
+        <div class="stay-price-big tabular">${formatRupiah(stayCalc.payableAmount)}</div>
+        ${
+          stayCalc.monthlyRent > 0 && stayCalc.discountAmount > 0
+            ? `<div class="tabular" style="font-size: 0.78rem;">
+                 <span class="stay-price-strike">${formatRupiah(stayCalc.monthlyRent)}</span>
+                 <span class="text-success fw-semibold"> · Hemat ${formatRupiah(stayCalc.discountAmount)}</span>
+               </div>`
+            : stayCalc.monthlyRent > 0
+            ? `<div class="cell-sub tabular">Tarif normal ${formatRupiah(stayCalc.monthlyRent)}/bln</div>`
+            : `<div class="cell-sub">Tarif kamar belum tersedia</div>`
+        }
+      </div>
+    </div>
+
+    <div class="stay-progress-track" role="progressbar" aria-valuenow="${stayCalc.occupancyPct}" aria-valuemin="0" aria-valuemax="100">
+      <div class="stay-progress-fill${stayCalc.isReduced && stayCalc.occupiedDays > 0 ? ' is-half' : ''}" style="width: ${stayCalc.occupancyPct}%;"></div>
+    </div>
+
+    <div class="stay-result-footer">
+      <span class="text-muted" style="font-size: 0.78rem;">
+        Tip: Klik tanggal mana pun di kalender lalu klik <strong>"Set Tgl Cabut"</strong> untuk simulasi cepat keluar tengah bulan.
+      </span>
+      <div class="action-group">
+        ${
+          canCreateInvoice
+            ? `<button type="button" class="btn btn-primary btn-sm" data-stay-create-invoice="1">+ Buat Tagihan (${formatRupiah(stayCalc.payableAmount)})</button>`
+            : ''
+        }
+        ${
+          canSendWa
+            ? `<button type="button" class="btn btn-wa btn-sm" data-stay-send-wa="1">Kirim Hitungan ke WA</button>`
+            : ''
+        }
+        ${
+          canEndLease
+            ? `<button type="button" class="btn btn-danger-soft btn-sm" data-stay-end-lease="${escapeHtml(stayCalc.lease.id)}" data-stay-end-date="${escapeHtml(stayCalc.effectiveEndKey)}">Proses Check-Out (${escapeHtml(formatDateID(stayCalc.effectiveEndKey))})</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+function createInvoiceFromStayCalc() {
+  const calc = computeTenantStayCalculation(state.calendarTenantId);
+  if (!calc || !calc.lease) {
+    showToast('Pilih penghuni yang memiliki kontrak sewa terlebih dahulu.', 'warning');
+    return;
+  }
+  const unitLabel = calc.inclusive ? 'hari' : 'malam';
+  const noteRange =
+    calc.occupiedDays > 0
+      ? `${calc.occupiedDays}/${calc.cycleTotalDays} ${unitLabel} (${formatDateID(calc.occupiedStart)} – ${formatDateID(calc.occupiedEnd)})`
+      : `0 ${unitLabel}`;
+  const extraNotes = `${calc.ruleLabel} · ${noteRange}`;
+
+  const useDiscount = calc.monthlyRent > 0 && calc.payableAmount < calc.monthlyRent;
+  openInvoiceModal({
+    presetLeaseId: calc.lease.id,
+    presetPeriodMonth: calc.billingPeriod,
+    presetStayCalc: {
+      baseRent: useDiscount ? calc.monthlyRent : calc.payableAmount,
+      discount: useDiscount ? calc.monthlyRent - calc.payableAmount : 0,
+      extraNotes,
+    },
+  });
+}
+
+function openStayCalcWhatsAppPreview() {
+  const calc = computeTenantStayCalculation(state.calendarTenantId);
+  if (!calc) return;
+
+  const phone = normalizeWhatsAppPhone(calc.tenant.phone_wa);
+  if (!phone) {
+    showToast('Nomor WhatsApp penghuni belum diisi atau tidak valid.', 'warning');
+    return;
+  }
+
+  const unitLabel = calc.inclusive ? 'hari' : 'malam';
+  const lines = [
+    `Halo Kak *${calc.tenant.full_name}*,`,
+    '',
+    `Berikut rincian perhitungan sewa kos${calc.room ? ` untuk *Kamar ${calc.room.room_number}*` : ''}${calc.prop?.name ? ` (${calc.prop.name})` : ''} berdasarkan jumlah hari hunian:`,
+    '',
+    `• Periode Dihuni: *${calc.occupiedDays > 0 ? `${formatDateID(calc.occupiedStart)} – ${formatDateID(calc.occupiedEnd)}` : '-'}*`,
+    `• Total Durasi: *${calc.occupiedDays} ${unitLabel}* (dari ${calc.cycleTotalDays} hari siklus)`,
+    `• Skema Tarif: *${calc.ruleLabel}*`,
+  ];
+
+  if (calc.monthlyRent > 0) {
+    lines.push(`• Tarif Normal / Bulan: ${formatRupiah(calc.monthlyRent)}`);
+  }
+  if (calc.discountAmount > 0) {
+    lines.push(`• Penyesuaian / Potongan: -${formatRupiah(calc.discountAmount)}`);
+  }
+
+  lines.push(
+    '────────────────────',
+    `*Total Sewa Dibayar: ${formatRupiah(calc.payableAmount)}*`
+  );
+
+  if (calc.prop?.bank_info) {
+    lines.push('', '*Pembayaran via Transfer:*', calc.prop.bank_info.trim());
+  }
+  const safeQrisUrl = sanitizeUrl(calc.prop?.qris_image_url);
+  if (safeQrisUrl) {
+    lines.push('', `*QRIS Pembayaran:* ${safeQrisUrl}`);
+  }
+  lines.push('', 'Terima kasih ya Kak.');
+
+  const message = lines.join('\n');
+  const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+
+  $('waModalTitle').textContent = 'Preview Rincian Hitungan Sewa (Prorata) WhatsApp';
+  $('waPreviewRecipient').innerHTML = `Kepada: <strong>${escapeHtml(calc.tenant.full_name)}</strong> (${calc.room ? `Kamar ${escapeHtml(calc.room.room_number)} · ` : ''}+${escapeHtml(phone)})`;
+  $('waPreviewMessage').textContent = message;
+  $('btnOpenWaLink').href = waUrl;
+  openModal('modalWaPreview');
+}
+
+function renderCalendarDayStayBanner(selectedDateKey, stayCalc) {
+  const banner = $('calendarDayStayBanner');
+  if (!banner) return;
+
+  if (!stayCalc || !selectedDateKey) {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
+
+  const dayStatus = getDateStayStatusForTenant(stayCalc.tenant.id, selectedDateKey, stayCalc);
+  const canSetSimEnd = Boolean(
+    stayCalc.lease &&
+      (!stayCalc.lease.start_date || selectedDateKey >= stayCalc.lease.start_date)
+  );
+  const isCurrentSimEnd = state.staySimEndByTenant[stayCalc.tenant.id] === selectedDateKey;
+
+  banner.classList.remove('hidden');
+  banner.classList.toggle('is-empty-day', !dayStatus.isOccupied);
+
+  let statusText = 'Tidak dihuni pada tanggal ini';
+  if (dayStatus.isOccupied) {
+    if (dayStatus.inCalcRange && dayStatus.dayIndex) {
+      statusText = `Hari dihuni ke-${dayStatus.dayIndex} dari ${stayCalc.occupiedDays} hari pada hitungan ini`;
+    } else {
+      statusText = 'Termasuk masa hunian kamar';
+    }
+    if (dayStatus.isStart) statusText += ' · Tanggal Masuk';
+    if (dayStatus.isEnd) statusText += stayCalc.isSimulatedEnd ? ' · Simulasi Cabut' : ' · Tanggal Check-Out';
+  }
+
+  banner.innerHTML = `
+    <span><strong>${escapeHtml(stayCalc.tenant.full_name)}:</strong> ${escapeHtml(statusText)}</span>
+    <div class="action-group">
+      ${
+        isCurrentSimEnd
+          ? `<button type="button" class="btn btn-ghost btn-sm" data-stay-clear-sim-end="${escapeHtml(stayCalc.tenant.id)}">Hapus Simulasi Cabut</button>`
+          : canSetSimEnd
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-stay-set-sim-end="${escapeHtml(selectedDateKey)}">Set Tgl Cabut (Simulasi)</button>`
+          : ''
+      }
+    </div>
+  `;
+}
 
 function getCombinedTenantEvents() {
   const dbEvents = state.tenantEvents.map((ev) => ({ ...ev, isLocal: false }));
@@ -3233,9 +3844,13 @@ function renderCalendarTenantRoster() {
     </button>
   `;
 
+  const [rosterYear, rosterMonth] = targetPeriod.split('-').map(Number);
+
   const tenantChipsHtml = tenants
     .map((t) => {
       const summary = getTenantCalendarSummary(t.id, targetPeriod);
+      const stayInfo = getTenantMonthOccupiedDays(t.id, rosterYear, rosterMonth);
+      const daysTag = stayInfo.occupiedDays > 0 ? ` · ${stayInfo.occupiedDays}/${stayInfo.daysInMonth} hr` : '';
       const isSelected = state.calendarTenantId === t.id;
       const dotClass =
         summary.tone === 'danger'
@@ -3248,14 +3863,14 @@ function renderCalendarTenantRoster() {
           ? 'dot-info'
           : '';
       return `
-        <button type="button" class="cal-tenant-chip${isSelected ? ' active' : ''}" data-calendar-tenant-select="${escapeHtml(t.id)}" title="${escapeHtml(t.full_name)} — ${escapeHtml(summary.label || summary.subLabel)}">
+        <button type="button" class="cal-tenant-chip${isSelected ? ' active' : ''}" data-calendar-tenant-select="${escapeHtml(t.id)}" title="${escapeHtml(t.full_name)} — ${escapeHtml(summary.label || summary.subLabel)}${escapeHtml(daysTag)}">
           <div class="cal-tenant-chip-avatar">
             ${escapeHtml((t.full_name || 'P').charAt(0).toUpperCase())}
             ${dotClass ? `<span class="cal-tenant-chip-dot ${dotClass}"></span>` : ''}
           </div>
           <div class="cal-tenant-chip-body">
             <div class="cal-tenant-chip-name">${escapeHtml(t.full_name)}</div>
-            <div class="cal-tenant-chip-sub">${escapeHtml(summary.subLabel)}</div>
+            <div class="cal-tenant-chip-sub">${escapeHtml(summary.subLabel)}${escapeHtml(daysTag)}</div>
           </div>
         </button>
       `;
@@ -3525,6 +4140,17 @@ function renderCalendarYearlyView() {
         metaLines.push(moveEvents.map((mv) => `${mv.badge}: ${formatDateID(mv.dateKey)}`).join('<br />'));
       }
 
+      const monthStay = getTenantMonthOccupiedDays(selectedTenant.id, year, m);
+      if (monthStay.occupiedDays > 0) {
+        const halfNote =
+          monthStay.occupiedDays < monthStay.daysInMonth
+            ? monthStay.occupiedDays <= (Number(state.stayHalfThreshold) || 15)
+              ? ' (≤ setengah bln)'
+              : ' (parsial)'
+            : ' (penuh)';
+        metaLines.unshift(`Dihuni: <strong>${monthStay.occupiedDays}/${monthStay.daysInMonth} hari</strong>${halfNote}`);
+      }
+
       if (agendaEvents.length > 0) {
         metaLines.push(
           `Agenda: ${agendaEvents.length} (${openAgendaCount} aktif)`
@@ -3637,6 +4263,7 @@ function renderCalendar() {
 
   if (isYearly) {
     renderCalendarTenantProfile();
+    renderStayTrackerCard(null);
     renderCalendarYearlyView();
     return;
   }
@@ -3683,7 +4310,13 @@ function renderCalendar() {
     }
   }
 
+  const stayCalc =
+    state.calendarTenantId !== 'all'
+      ? computeTenantStayCalculation(state.calendarTenantId)
+      : null;
+
   renderCalendarTenantProfile();
+  renderStayTrackerCard(stayCalc);
 
   // Ringkasan KPI Kalender Bulan Ini
   const dueEvents = events.filter((e) => e.kind.startsWith('due_'));
@@ -3720,20 +4353,35 @@ function renderCalendar() {
     const isToday = cellDateKey === todayKey;
     const isSelected = cellDateKey === state.calendarSelectedDate;
     const dayEvents = eventsByDate.get(cellDateKey) || [];
+    const stayDay =
+      selectedTenant
+        ? getDateStayStatusForTenant(selectedTenant.id, cellDateKey, stayCalc)
+        : { isOccupied: false, inCalcRange: false, isStart: false, isEnd: false, dayIndex: null };
 
     const visiblePills = dayEvents.slice(0, 2);
     const remaining = dayEvents.length - visiblePills.length;
 
+    let stayBadgeHtml = '';
+    if (stayDay.isEnd) {
+      stayBadgeHtml = `<span class="cal-stay-tag tag-end">Cabut</span>`;
+    } else if (stayDay.isStart) {
+      stayBadgeHtml = `<span class="cal-stay-tag tag-start">Masuk</span>`;
+    } else if (stayDay.inCalcRange && stayDay.dayIndex) {
+      stayBadgeHtml = `<span class="cal-stay-tag tabular">Hr ${stayDay.dayIndex}</span>`;
+    } else if (stayDay.isOccupied) {
+      stayBadgeHtml = `<span class="cal-stay-tag">Huni</span>`;
+    }
+
     return `
       <button
         type="button"
-        class="cal-cell${isOutside ? ' is-outside' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}"
+        class="cal-cell${isOutside ? ' is-outside' : ''}${stayDay.isOccupied ? ' is-occupied' : ''}${stayDay.inCalcRange ? ' is-occupied-in-calc' : ''}${stayDay.isStart ? ' is-stay-start' : ''}${stayDay.isEnd ? ' is-stay-end' : ''}${isToday ? ' is-today' : ''}${isSelected ? ' is-selected' : ''}"
         data-cal-day="${escapeHtml(cellDateKey)}"
-        aria-label="${escapeHtml(formatLongDateID(cellDateKey))}, ${dayEvents.length} jadwal"
+        aria-label="${escapeHtml(formatLongDateID(cellDateKey))}, ${dayEvents.length} jadwal${stayDay.isOccupied ? ', hari dihuni' : ''}"
       >
         <div class="cal-cell-head">
           <span class="cal-day-num tabular">${cellDate.getDate()}</span>
-          ${dayEvents.length > 0 ? `<span class="cal-cell-count tabular">${dayEvents.length}</span>` : ''}
+          ${stayBadgeHtml || (dayEvents.length > 0 ? `<span class="cal-cell-count tabular">${dayEvents.length}</span>` : '')}
         </div>
         <div class="cal-events-stack">
           ${visiblePills
@@ -3757,6 +4405,8 @@ function renderCalendar() {
       ? `${selectedDayEvents.length} jadwal pada tanggal ini`
       : 'Belum ada jadwal tercatat pada tanggal ini';
   $('btnAddEventOnSelectedDate').dataset.calAddEventDate = state.calendarSelectedDate;
+
+  renderCalendarDayStayBanner(state.calendarSelectedDate, stayCalc);
 
   const dayListEl = $('calendarDayEventsList');
   if (selectedDayEvents.length === 0) {
@@ -4543,6 +5193,62 @@ function bindEvents() {
   });
   $('calendarEventForm').addEventListener('submit', handleCalendarEventSubmit);
 
+  // Tab 5: Stay Duration & Prorata Calculator Controls
+  document.querySelectorAll('[data-stay-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.stayCalcMode = btn.dataset.stayMode || 'cycle';
+      renderCalendar();
+    });
+  });
+  $('stayCalcStartDate').addEventListener('change', (e) => {
+    if (state.calendarTenantId === 'all') return;
+    if (e.target.value) {
+      state.stayCustomStartByTenant[state.calendarTenantId] = e.target.value;
+    } else {
+      delete state.stayCustomStartByTenant[state.calendarTenantId];
+    }
+    renderCalendar();
+  });
+  $('stayCalcEndDate').addEventListener('change', (e) => {
+    if (state.calendarTenantId === 'all') return;
+    if (e.target.value) {
+      state.staySimEndByTenant[state.calendarTenantId] = e.target.value;
+    } else {
+      delete state.staySimEndByTenant[state.calendarTenantId];
+    }
+    renderCalendar();
+  });
+  $('btnStayResetEndDate').addEventListener('click', () => {
+    if (state.calendarTenantId === 'all') return;
+    delete state.staySimEndByTenant[state.calendarTenantId];
+    renderCalendar();
+  });
+  $('stayCalcPricingMode').addEventListener('change', (e) => {
+    state.stayCalcPricingMode = e.target.value || 'half_month';
+    renderCalendar();
+  });
+  $('stayHalfThreshold').addEventListener('input', (e) => {
+    if (e.target.value === '') return;
+    const val = Math.min(30, Math.max(1, Math.round(toNonNegativeNumber(e.target.value)) || 15));
+    state.stayHalfThreshold = val;
+    renderCalendar();
+  });
+  $('stayHalfThreshold').addEventListener('blur', () => {
+    $('stayHalfThreshold').value = String(state.stayHalfThreshold);
+  });
+  $('stayCustomDailyRate').addEventListener('input', (e) => {
+    if (e.target.value === '') return;
+    state.stayCustomDailyRate = Math.round(toNonNegativeNumber(e.target.value));
+    renderCalendar();
+  });
+  $('stayCustomDailyRate').addEventListener('blur', () => {
+    $('stayCustomDailyRate').value = String(state.stayCustomDailyRate);
+  });
+  $('stayCalcInclusive').addEventListener('change', (e) => {
+    state.stayCalcInclusive = Boolean(e.target.checked);
+    renderCalendar();
+  });
+
   // Copy WA Preview
   $('btnCopyWaMessage').addEventListener('click', async () => {
     const text = $('waPreviewMessage').textContent;
@@ -4646,6 +5352,20 @@ function bindEvents() {
       openCalendarEventModal({ eventId: target.dataset.calEditEvent });
     } else if (target.dataset.calDeleteEvent) {
       handleDeleteCalendarEvent(target.dataset.calDeleteEvent);
+    } else if (target.dataset.stayCreateInvoice) {
+      createInvoiceFromStayCalc();
+    } else if (target.dataset.staySendWa) {
+      openStayCalcWhatsAppPreview();
+    } else if (target.dataset.stayEndLease) {
+      openEndLeaseModal(target.dataset.stayEndLease, target.dataset.stayEndDate || null);
+    } else if (target.dataset.staySetSimEnd) {
+      if (state.calendarTenantId !== 'all') {
+        state.staySimEndByTenant[state.calendarTenantId] = target.dataset.staySetSimEnd;
+        renderCalendar();
+      }
+    } else if (target.dataset.stayClearSimEnd) {
+      delete state.staySimEndByTenant[target.dataset.stayClearSimEnd];
+      renderCalendar();
     }
   });
 

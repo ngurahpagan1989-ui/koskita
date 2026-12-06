@@ -734,6 +734,65 @@
           <!-- Kartu Profil Penghuni Terpilih (muncul saat memilih 1 penghuni) -->
           <div id="calendarTenantProfile" class="calendar-profile-card glass hidden"></div>
 
+          <!-- Panel Tracking Hari Hunian & Kalkulator Prorata / Setengah Harga (muncul saat 1 penghuni dipilih) -->
+          <div id="calendarStayTrackerCard" class="section-card glass stay-tracker-card mb-3 hidden">
+            <div class="section-header" style="margin-bottom: 0.85rem;">
+              <div>
+                <h2 class="section-title">Tracking Hari Hunian &amp; Hitung Sewa (Prorata / Setengah Harga)</h2>
+                <p id="stayTrackerSub" class="section-sub">Hitung otomatis berapa hari penghuni menempati kamar beserta estimasi sewa setengah harga atau prorata harian</p>
+              </div>
+              <div class="filter-pills" role="group" aria-label="Mode periode hitung hari hunian">
+                <button type="button" class="filter-pill active" data-stay-mode="cycle">Siklus Sewa</button>
+                <button type="button" class="filter-pill" data-stay-mode="month">Bulan Kalender</button>
+                <button type="button" class="filter-pill" data-stay-mode="custom">Rentang Kustom</button>
+              </div>
+            </div>
+
+            <div class="stay-controls-grid">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="stayCalcStartDate">Tanggal Mulai Hitung</label>
+                <input type="date" id="stayCalcStartDate" class="form-control" />
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="stayCalcEndDate">
+                  <span>Tanggal Cabut / Keluar (Simulasi)</span>
+                  <button type="button" id="btnStayResetEndDate" class="btn-link-inline hidden">Reset</button>
+                </label>
+                <input type="date" id="stayCalcEndDate" class="form-control" />
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label for="stayCalcPricingMode">Skema Hitung Sewa</label>
+                <select id="stayCalcPricingMode" class="form-control">
+                  <option value="half_month">Setengah Harga (50% jika &le; batas hari)</option>
+                  <option value="prorata_exact">Prorata Harian (Hari &divide; Siklus &times; Sewa)</option>
+                  <option value="daily_custom">Tarif Harian Manual (Rp/hari)</option>
+                </select>
+              </div>
+
+              <div id="stayHalfThresholdWrap" class="form-group" style="margin-bottom: 0;">
+                <label for="stayHalfThreshold">Batas Setengah Harga (Hari)</label>
+                <input type="number" id="stayHalfThreshold" class="form-control tabular" min="1" max="30" step="1" value="15" />
+              </div>
+
+              <div id="stayCustomDailyRateWrap" class="form-group hidden" style="margin-bottom: 0;">
+                <label for="stayCustomDailyRate">Tarif per Hari (Rp)</label>
+                <input type="number" id="stayCustomDailyRate" class="form-control tabular" min="0" step="1" value="50000" />
+              </div>
+            </div>
+
+            <div class="stay-options-row">
+              <label class="facility-chip-label">
+                <input type="checkbox" id="stayCalcInclusive" checked />
+                Hitung inklusif hari masuk &amp; keluar (mis. tgl 25 s/d 6 = 13 hari; lepas centang untuk hitung jumlah malam)
+              </label>
+              <span id="stayCycleHint" class="text-muted" style="font-size: 0.78rem;"></span>
+            </div>
+
+            <div id="stayCalcResultBox" class="stay-result-box"></div>
+          </div>
+
           <!-- Ringkasan Bulan Kalender -->
           <div id="calendarMonthlySummary" class="calendar-summary-strip">
             <div class="deposit-card glass">
@@ -763,6 +822,7 @@
                   <p id="calendarScopeLabel" class="section-sub">Menampilkan jadwal seluruh penghuni</p>
                 </div>
                 <div class="cal-legend">
+                  <span class="cal-legend-item"><i class="cal-dot dot-occupied"></i>Hari Dihuni</span>
                   <span class="cal-legend-item"><i class="cal-dot dot-due"></i>Jatuh Tempo</span>
                   <span class="cal-legend-item"><i class="cal-dot dot-paid"></i>Lunas</span>
                   <span class="cal-legend-item"><i class="cal-dot dot-overdue"></i>Terlambat</span>
@@ -795,6 +855,7 @@
                     + Agenda
                   </button>
                 </div>
+                <div id="calendarDayStayBanner" class="day-stay-banner hidden"></div>
                 <div id="calendarDayEventsList" class="compact-list"></div>
               </div>
 
